@@ -320,7 +320,6 @@
   </div>
 </div>
 
-<!-- Оверлей загрузки -->
 <div class="loading-overlay" id="loadingOverlay">
   <div class="spinner"></div>
   <div class="loading-text">Сохранение в GitHub...</div>
@@ -462,6 +461,9 @@ async function saveData() {
       sha,
       'Обновление базы тестов'
     );
+  } catch (e) {
+    console.error('saveData failed:', e);
+    throw e;
   } finally {
     hideLoading();
   }
@@ -490,9 +492,9 @@ function parseRaw(rawText) {
 }
 
 /* ============================================================
-   UI: МОДАЛЬНЫЕ ОКНА (КАСТОМНЫЕ, С ЗАДЕРЖКОЙ)
+   UI: КАСТОМНЫЕ МОДАЛЬНЫЕ ОКНА
    ============================================================ */
-let _modalResolver = null;
+let _modalResolve = null;
 
 function openModal({ title, bodyHTML, buttons }) {
   return new Promise(resolve => {
@@ -507,21 +509,30 @@ function openModal({ title, bodyHTML, buttons }) {
       btn.className = 'btn ' + (btnInfo.class || 'btn-dark');
       btn.textContent = btnInfo.text;
       if (btnInfo.id) btn.id = btnInfo.id;
-      btn.onclick = async () => {
+
+      btn.addEventListener('click', async () => {
         if (btnInfo.onClick) {
-          const result = await btnInfo.onClick();
-          if (result !== false) closeModal();
-          if (result !== undefined && result !== false) resolve(result);
+          btn.disabled = true;
+          let result;
+          try {
+            result = await btnInfo.onClick();
+          } catch (e) {
+            console.error(e);
+            result = false;
+          } finally {
+            btn.disabled = false;
+          }
+          if (result === false) return;
+          closeModal(result === undefined ? true : result);
         } else {
-          closeModal();
-          // Задержка нужна для мобильных браузеров, чтобы избежать багов с Promise
-          setTimeout(() => resolve(btnInfo.value), 50);
+          closeModal(btnInfo.value);
         }
-      };
+      });
+
       actionsEl.appendChild(btn);
     });
 
-    _modalResolver = resolve;
+    _modalResolve = resolve;
     ov.classList.add('show');
   });
 }
@@ -529,16 +540,17 @@ function openModal({ title, bodyHTML, buttons }) {
 function closeModal(result) {
   const ov = $('uiModal');
   ov.classList.remove('show');
-  if (_modalResolver) {
-    _modalResolver(result);
-    _modalResolver = null;
+  if (_modalResolve) {
+    const r = _modalResolve;
+    _modalResolve = null;
+    r(result);
   }
 }
 
 function uiConfirm(title, text, okText = 'Да', danger = false) {
   return openModal({
     title,
-    bodyHTML: `<div style="font-size:14px; color:var(--muted); line-height:1.4;">${esc(text)}</div>`,
+    bodyHTML: `<div style="font-size:14px; color:var(--muted); line-height:1.4; white-space:pre-line;">${esc(text)}</div>`,
     buttons: [
       { text: 'Отмена', class: 'btn-dark', value: false },
       { text: okText, class: danger ? 'btn-danger' : 'btn-accent', value: true }
@@ -549,7 +561,7 @@ function uiConfirm(title, text, okText = 'Да', danger = false) {
 function uiAlert(title, text) {
   return openModal({
     title,
-    bodyHTML: `<div style="font-size:14px; color:var(--muted); line-height:1.4;">${esc(text)}</div>`,
+    bodyHTML: `<div style="font-size:14px; color:var(--muted); line-height:1.4; white-space:pre-line;">${esc(text)}</div>`,
     buttons: [
       { text: 'OK', class: 'btn-accent', value: true }
     ]
@@ -831,9 +843,6 @@ function editName(type, ui, fi, ci, si) {
           const newName = $('editNameInput').value.trim();
           if (!newName) { await uiAlert('Ошибка', 'Имя не может быть пустым'); return false; }
           
-          const btn = $('uiModalActions').lastChild;
-          btn.textContent = 'Сохранение...';
-          btn.disabled = true;
           try {
             onSave(newName);
             await saveData();
@@ -842,8 +851,6 @@ function editName(type, ui, fi, ci, si) {
             return true; 
           } catch(e) {
             await uiAlert('Ошибка', e.message);
-            btn.textContent = 'Сохранить';
-            btn.disabled = false;
             return false;
           }
         }
@@ -880,9 +887,6 @@ function editTest(ui, fi, ci, si, ti) {
           const noCorrect = qs.filter(q => q.correct === -1).length;
           if (noCorrect > 0) { await uiAlert('Ошибка', 'Есть вопросы без правильного ответа (+)'); return false; }
 
-          const btn = $('uiModalActions').lastChild;
-          btn.textContent = 'Сохранение...';
-          btn.disabled = true;
           try {
             test.title = newTitle;
             test.raw = newRaw.split('\n');
@@ -891,8 +895,6 @@ function editTest(ui, fi, ci, si, ti) {
             return true;
           } catch(e) {
             await uiAlert('Ошибка', e.message);
-            btn.textContent = 'Сохранить';
-            btn.disabled = false;
             return false;
           }
         }
@@ -969,16 +971,30 @@ async function deleteSubject(ui, fi, ci, si) {
 }
 
 async function deleteTest(ui, fi, ci, si, ti) {
-  const ok = await uiConfirm('Удаление', 'Удалить зачёт?', 'Удалить', true);
+  const subj = DATA.universities?.[ui]?.faculties?.[fi]?.courses?.[ci]?.subjects?.[si];
+  if (!subj || !Array.isArray(subj.tests) || !subj.tests[ti]) {
+    await uiAlert('Ошибка', 'Тест не найден (возможно, данные устарели). Обновите список.');
+    return;
+  }
+
+  const testTitle = subj.tests[ti].title;
+  const ok = await uiConfirm(
+    'Удаление',
+    `Удалить зачёт «${testTitle}»?`,
+    'Удалить', true
+  );
   if (!ok) return;
-  DATA.universities[ui].faculties[fi].courses[ci].subjects[si].tests.splice(ti, 1);
+
+  const backup = subj.tests.slice();
+  subj.tests.splice(ti, 1);
+
   try {
     await saveData();
     renderTree();
     refreshSelects();
-  } catch(e) {
-    await uiAlert('Не удалось сохранить', e.message);
-    DATA = await loadData();
+  } catch (e) {
+    subj.tests = backup;
+    await uiAlert('Не удалось сохранить', e.message || String(e));
     renderTree();
   }
 }
@@ -1229,6 +1245,17 @@ async function connect() {
   } catch(e) {}
   $('tokenInput').value = cfg.token;
   $('repoInput').value = cfg.repo;
+
+  // Закрытие модалки по клику на фон и по Esc
+  $('uiModal').addEventListener('click', (e) => {
+    if (e.target === $('uiModal')) closeModal(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('uiModal').classList.contains('show')) {
+      closeModal(false);
+    }
+  });
+
   if (cfg.token && cfg.repo) connect();
 })();
 </script>
