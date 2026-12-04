@@ -556,18 +556,18 @@ function fillSelect(sel, items, placeholder) {
 }
 
 function refreshSelects() {
-  fillSelect(selUniversity, DATA.universities, '— Выберите ВУЗ —');
+  fillSelect(selUniversity, DATA.universities, 'Выберите ВУЗ');
   selUniversity.dispatchEvent(new Event('change'));
 }
 
 selUniversity.onchange = () => {
-  $('selFaculty').innerHTML = `<option value="">— Выберите Факультет —</option>`;
+  $('selFaculty').innerHTML = `<option value="">Выберите Факультет</option>`;
   $('selFaculty').disabled = true;
   $('addFacultyBtn').disabled = true;
-  $('selCourse').innerHTML = `<option value="">— Выберите Курс —</option>`;
+  $('selCourse').innerHTML = `<option value="">Выберите Курс</option>`;
   $('selCourse').disabled = true;
   $('addCourseBtn').disabled = true;
-  $('selSubject').innerHTML = `<option value="">— Выберите Предмет —</option>`;
+  $('selSubject').innerHTML = `<option value="">Выберите Предмет</option>`;
   $('selSubject').disabled = true;
   $('addSubjectBtn').disabled = true;
 
@@ -575,17 +575,17 @@ selUniversity.onchange = () => {
   if (u) {
     $('addFacultyBtn').disabled = false;
     if (u.faculties && u.faculties.length) {
-      fillSelect(selFaculty, u.faculties, '— Выберите Факультет —');
+      fillSelect(selFaculty, u.faculties, 'Выберите Факультет');
       selFaculty.disabled = false;
     }
   }
 };
 
 selFaculty.onchange = () => {
-  $('selCourse').innerHTML = `<option value="">— Выберите Курс —</option>`;
+  $('selCourse').innerHTML = `<option value="">Выберите Курс</option>`;
   $('selCourse').disabled = true;
   $('addCourseBtn').disabled = true;
-  $('selSubject').innerHTML = `<option value="">— Выберите Предмет —</option>`;
+  $('selSubject').innerHTML = `<option value="">Выберите Предмет</option>`;
   $('selSubject').disabled = true;
   $('addSubjectBtn').disabled = true;
 
@@ -594,14 +594,14 @@ selFaculty.onchange = () => {
   if (f) {
     $('addCourseBtn').disabled = false;
     if (f.courses && f.courses.length) {
-      fillSelect(selCourse, f.courses, '— Выберите Курс —');
+      fillSelect(selCourse, f.courses, 'Выберите Курс');
       selCourse.disabled = false;
     }
   }
 };
 
 selCourse.onchange = () => {
-  $('selSubject').innerHTML = `<option value="">— Выберите Предмет —</option>`;
+  $('selSubject').innerHTML = `<option value="">Выберите Предмет</option>`;
   $('selSubject').disabled = true;
   $('addSubjectBtn').disabled = true;
 
@@ -611,7 +611,7 @@ selCourse.onchange = () => {
   if (c) {
     $('addSubjectBtn').disabled = false;
     if (c.subjects && c.subjects.length) {
-      fillSelect(selSubject, c.subjects, '— Выберите Предмет —');
+      fillSelect(selSubject, c.subjects, 'Выберите Предмет');
       selSubject.disabled = false;
     }
   }
