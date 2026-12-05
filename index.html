@@ -211,7 +211,7 @@
   .loading-text { color: var(--white); font-weight: 600; font-size: 14px; }
 
   /* ===== diagnostics + search ===== */
-  .diag-panel, .search-panel, .stats-panel {
+  .diag-panel, .search-panel {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -221,7 +221,7 @@
     font-size: 13px;
     line-height: 1.5;
   }
-  .diag-panel:empty, .search-panel:empty, .stats-panel:empty { display: none; }
+  .diag-panel:empty, .search-panel:empty { display: none; }
 
   .diag-panel {
     max-height: 320px;
@@ -234,13 +234,13 @@
   .diag-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
   .diag-panel::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
-  .diag-head, .search-head, .stats-head {
+  .diag-head, .search-head {
     display: flex; align-items: center; gap: 8px;
     font-weight: 700; font-size: 12px; text-transform: uppercase;
     letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px;
     position: sticky; top: -10px; background: var(--bg); padding: 4px 0; z-index: 1;
   }
-  .diag-head svg, .search-head svg, .stats-head svg { color: var(--accent); flex-shrink: 0; }
+  .diag-head svg, .search-head svg { color: var(--accent); flex-shrink: 0; }
 
   .diag-group { margin-bottom: 10px; }
   .diag-group:last-child { margin-bottom: 0; }
@@ -1070,71 +1070,82 @@ function showStatsModal() {
     return uiAlert('Статистика', 'Не удалось распознать ни одного вопроса.');
   }
 
-  // Анализ
   let noCorrect = 0, noMinus = 0, fewOpts = 0, twoPlus = 0, threePlus = 0;
-  let totalOpts = 0, minQ = Infinity, maxQ = 0, minO = Infinity, maxO = 0;
+  let totalOpts = 0, totalWordsQ = 0, totalWordsO = 0;
+  let minQ = Infinity, maxQ = 0, minO = Infinity, maxO = 0;
   let shortQ = 0, shortO = 0;
   const counts = {};
-  const qTexts = {};
-  const duplicates = [];
+  const qTexts = new Map();
+  const dupSet = new Set();
 
-  questions.forEach(q => {
+  questions.forEach((q, idx) => {
     if (q.correct === -1) noCorrect++;
     const optCount = q.opts.length;
     totalOpts += optCount;
-    
+
     if (optCount < 2) fewOpts++;
     if (q.correctCount === 2) twoPlus++;
     if (q.correctCount >= 3) threePlus++;
-    
+
     if (q.correctCount > 0) {
       counts[q.correctCount] = (counts[q.correctCount] || 0) + 1;
     }
 
-    // Длины
-    if (q.q.length > maxQ) maxQ = q.q.length;
-    if (q.q.length < minQ) minQ = q.q.length;
-    if (q.q.length < 5) shortQ++;
+    // Длины вопроса
+    const qLen = q.q.length;
+    totalWordsQ += q.q.split(/\s+/).filter(Boolean).length;
+    if (qLen > maxQ) maxQ = qLen;
+    if (qLen < minQ) minQ = qLen;
+    if (qLen < 10) shortQ++;
 
+    // Длины вариантов
     q.opts.forEach(o => {
-      if (o.length > maxO) maxO = o.length;
-      if (o.length < minO) minO = o.length;
-      if (o.length < 3) shortO++;
+      const oLen = o.length;
+      totalWordsO += o.split(/\s+/).filter(Boolean).length;
+      if (oLen > maxO) maxO = oLen;
+      if (oLen < minO) minO = oLen;
+      if (oLen < 5) shortO++;
     });
 
-    // Дубликаты вопросов
+    // Дубликаты вопросов (уникальные тексты)
     const t = q.q.toLowerCase().trim();
-    if (qTexts[t]) {
-      duplicates.push({ q: q.q, idx: qTexts[t].idx });
+    if (qTexts.has(t)) {
+      dupSet.add(t);
     } else {
-      qTexts[t] = { idx: questions.indexOf(q) };
+      qTexts.set(t, idx);
     }
   });
 
-  const avgOpts = (totalOpts / questions.length).toFixed(1);
-  const avgQ = (questions.reduce((acc, q) => acc + q.q.length, 0) / questions.length).toFixed(0);
+  const avgOpts = totalOpts ? (totalOpts / questions.length).toFixed(1) : '0';
+  const avgQ = Math.round(questions.reduce((acc, q) => acc + q.q.length, 0) / questions.length) || 0;
+  const avgWordsQ = Math.round(totalWordsQ / questions.length) || 0;
+  const avgWordsO = totalOpts ? Math.round(totalWordsO / totalOpts) : 0;
+  const dupCount = dupSet.size;
+  const dupList = Array.from(dupSet).slice(0, 5);
 
   let html = '';
 
-  // Вкладка: Общее
+  // Общие показатели
   html += `<div class="stat-section">
     <h3>Общие показатели</h3>
     <div class="stats-grid">
       <div class="stat-item"><div class="val">${questions.length}</div><div class="lbl">Вопросов</div></div>
       <div class="stat-item"><div class="val">${totalOpts}</div><div class="lbl">Всего вариантов</div></div>
       <div class="stat-item"><div class="val">${avgOpts}</div><div class="lbl">Ср. вариантов</div></div>
-      <div class="stat-item"><div class="val">${avgQ}</div><div class="lbl">Ср. длина вопроса</div></div>
-      <div class="stat-item"><div class="val">${minQ}-${maxQ}</div><div class="lbl">Длина вопроса</div></div>
-      <div class="stat-item"><div class="val">${minO}-${maxO}</div><div class="lbl">Длина варианта</div></div>
+      <div class="stat-item"><div class="val">${avgQ}</div><div class="lbl">Ср. симв. в вопросе</div></div>
+      <div class="stat-item"><div class="val">${avgWordsQ}</div><div class="lbl">Ср. слов в вопросе</div></div>
+      <div class="stat-item"><div class="val">${avgWordsO}</div><div class="lbl">Ср. слов в варианте</div></div>
+      <div class="stat-item"><div class="val">${minQ === Infinity ? '—' : minQ + '-' + maxQ}</div><div class="lbl">Симв. в вопросе</div></div>
+      <div class="stat-item"><div class="val">${minO === Infinity ? '—' : minO + '-' + maxO}</div><div class="lbl">Симв. в варианте</div></div>
     </div>
   </div>`;
 
-  // Вкладка: Распределение
+  // Распределение
   html += `<div class="stat-section">
     <h3>Распределение правильных (+)</h3>
     <div class="stats-grid">`;
   Object.keys(counts).sort((a,b)=>a-b).forEach(c => {
-    html += `<div class="stat-item ${c === 1 ? 'good' : ''}"><div class="val">${counts[c]}</div><div class="lbl">С ${c} (+)</div></div>`;
+    html += `<div class="stat-item ${c == 1 ? 'good' : ''}"><div class="val">${counts[c]}</div><div class="lbl">С ${c} (+)</div></div>`;
   });
   if (twoPlus > 0) html += `<div class="stat-item"><div class="val">${twoPlus}</div><div class="lbl">Ровно 2 (+)</div></div>`;
   if (threePlus > 0) html += `<div class="stat-item"><div class="val">${threePlus}</div><div class="lbl">3+ (+)</div></div>`;
@@ -1153,7 +1164,7 @@ function showStatsModal() {
   });
   html += `</div></div>`;
 
-  // Вкладка: Ошибки
+  // Ошибки
   html += `<div class="stat-section">
     <h3>Ошибки и предупреждения</h3>
     <div class="stats-grid">
@@ -1163,17 +1174,17 @@ function showStatsModal() {
     </div>
   </div>`;
 
-  // Вкладка: Тексты
+  // Тексты
   html += `<div class="stat-section">
     <h3>Анализ текста</h3>
     <div class="stats-grid">
       <div class="stat-item ${shortQ > 0 ? 'bad' : 'good'}"><div class="val">${shortQ}</div><div class="lbl">Коротких вопросов</div></div>
       <div class="stat-item ${shortO > 0 ? 'bad' : 'good'}"><div class="val">${shortO}</div><div class="lbl">Коротких вариантов</div></div>
-      <div class="stat-item ${duplicates.length > 0 ? 'bad' : 'good'}"><div class="val">${duplicates.length}</div><div class="lbl">Дубликатов вопросов</div></div>
+      <div class="stat-item ${dupCount > 0 ? 'bad' : 'good'}"><div class="val">${dupCount}</div><div class="lbl">Дубликатов вопросов</div></div>
     </div>
-    ${duplicates.length > 0 ? `<div style="margin-top:8px; font-size:12px; color:var(--bad);">
-      <b>Дубликаты:</b> ${duplicates.slice(0, 5).map(d => `«${esc(d.q.slice(0, 40))}...»`).join(', ')}
-      ${duplicates.length > 5 ? ` и ещё ${duplicates.length - 5}` : ''}
+    ${dupCount > 0 ? `<div style="margin-top:8px; font-size:12px; color:var(--bad);">
+      <b>Примеры:</b> ${dupList.map(d => `«${esc(d.slice(0, 40))}...»`).join(', ')}
+      ${dupCount > 5 ? ` и ещё ${dupCount - 5}` : ''}
     </div>` : ''}
   </div>`;
 
@@ -1182,7 +1193,7 @@ function showStatsModal() {
       text: 'Скачать JSON',
       class: 'btn-dark',
       onClick: () => {
-        const json = JSON.stringify({ stats: { total: questions.length, counts, noCorrect, noMinus, fewOpts, duplicates: duplicates.length }, questions }, null, 2);
+        const json = JSON.stringify({ stats: { total: questions.length, counts, noCorrect, noMinus, fewOpts, duplicates: dupCount }, questions }, null, 2);
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a'); a.href = url; a.download = 'stats.json';
@@ -1193,11 +1204,14 @@ function showStatsModal() {
       text: 'Скачать CSV',
       class: 'btn-dark',
       onClick: () => {
+        function csvEscape(s) {
+          return '"' + String(s).replace(/"/g, '""').replace(/\r?\n/g, '\\n') + '"';
+        }
         let csv = 'Вопрос,Вариантов,Правильных\n';
         questions.forEach(q => {
-          csv += `"${q.q.replace(/"/g, '""')}",${q.opts.length},${q.correctCount}\n`;
+          csv += `${csvEscape(q.q)},${q.opts.length},${q.correctCount}\n`;
         });
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a'); a.href = url; a.download = 'stats.csv';
         document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
@@ -1228,13 +1242,19 @@ function fillSelect(sel, items, placeholder) {
     items.map((item, i) => `<option value="${i}">${esc(item.name)}</option>`).join('');
 }
 
-function refreshSelects({ ui = null, fi = null, ci = null, si = null } = {}) {
-  const curUi = ui !== null ? ui : Number(selUniversity.value);
-  const curFi = fi !== null ? fi : Number(selFaculty.value);
-  const curCi = ci !== null ? ci : Number(selCourse.value);
-  const curSi = si !== null ? si : Number(selSubject.value);
+function refreshSelects({ ui = null, fi = null, ci = null, si = null, keep = false } = {}) {
+  const prevUi = keep ? Number(selUniversity.value) : NaN;
+  const prevFi = keep ? Number(selFaculty.value) : NaN;
+  const prevCi = keep ? Number(selCourse.value) : NaN;
+  const prevSi = keep ? Number(selSubject.value) : NaN;
+
+  const curUi = ui !== null ? ui : prevUi;
+  const curFi = fi !== null ? fi : prevFi;
+  const curCi = ci !== null ? ci : prevCi;
+  const curSi = si !== null ? si : prevSi;
 
   fillSelect(selUniversity, DATA.universities, 'Выберите ВУЗ');
+  selUniversity.value = '';
   selUniversity.dispatchEvent(new Event('change'));
 
   if (!isNaN(curUi) && DATA.universities[curUi]) {
@@ -1519,7 +1539,7 @@ async function editName(type, ui, fi, ci, si) {
             onSave(newName);
             await saveData();
             renderTree();
-            refreshSelects();
+            refreshSelects({ keep: true });
             return true; 
           } catch(e) {
             onSave(prevName);
@@ -1658,7 +1678,7 @@ async function deleteUniversity(ui) {
     await saveData();
     currentPath = { ui: null, fi: null, ci: null, si: null };
     renderTree();
-    refreshSelects();
+    refreshSelects({ keep: false });
   } catch(e) {
     DATA.universities = backup;
     await uiAlert('Не удалось сохранить', e.message);
@@ -1677,7 +1697,7 @@ async function deleteFaculty(ui, fi) {
     await saveData();
     currentPath.fi = null; currentPath.ci = null; currentPath.si = null;
     renderTree();
-    refreshSelects();
+    refreshSelects({ keep: false });
   } catch(e) {
     u.faculties = backup;
     await uiAlert('Не удалось сохранить', e.message);
@@ -1696,7 +1716,7 @@ async function deleteCourse(ui, fi, ci) {
     await saveData();
     currentPath.ci = null; currentPath.si = null;
     renderTree();
-    refreshSelects();
+    refreshSelects({ keep: false });
   } catch(e) {
     f.courses = backup;
     await uiAlert('Не удалось сохранить', e.message);
@@ -1715,7 +1735,7 @@ async function deleteSubject(ui, fi, ci, si) {
     await saveData();
     currentPath.si = null;
     renderTree();
-    refreshSelects();
+    refreshSelects({ keep: false });
   } catch(e) {
     c.subjects = backup;
     await uiAlert('Не удалось сохранить', e.message);
@@ -1805,7 +1825,7 @@ $('addUniversityBtn').onclick = async () => {
     await saveData();
     $('newUniversityName').value = '';
     renderTree();
-    refreshSelects();
+    refreshSelects({ keep: false });
   } catch (e) {
     const i = DATA.universities.indexOf(item);
     if (i !== -1) DATA.universities.splice(i, 1);
@@ -1827,7 +1847,7 @@ $('addFacultyBtn').onclick = async () => {
     await saveData();
     $('newFacultyName').value = '';
     renderTree();
-    refreshSelects({ ui });
+    refreshSelects({ ui, keep: true });
   } catch (e) {
     const i = u.faculties.indexOf(item);
     if (i !== -1) u.faculties.splice(i, 1);
@@ -1851,7 +1871,7 @@ $('addCourseBtn').onclick = async () => {
     await saveData();
     $('newCourseName').value = '';
     renderTree();
-    refreshSelects({ ui, fi });
+    refreshSelects({ ui, fi, keep: true });
   } catch (e) {
     const i = f.courses.indexOf(item);
     if (i !== -1) f.courses.splice(i, 1);
@@ -1876,7 +1896,7 @@ $('addSubjectBtn').onclick = async () => {
     await saveData();
     $('newSubjectName').value = '';
     renderTree();
-    refreshSelects({ ui, fi, ci });
+    refreshSelects({ ui, fi, ci, keep: true });
   } catch (e) {
     const i = c.subjects.indexOf(item);
     if (i !== -1) c.subjects.splice(i, 1);
@@ -2004,7 +2024,7 @@ $('reloadBtn').onclick = async () => {
     $('siteTitleInput').value = DATA.siteTitle;
     currentPath = { ui: null, fi: null, ci: null, si: null };
     renderTree();
-    refreshSelects();
+    refreshSelects({ keep: false });
   } catch(e) {
     uiAlert('Ошибка', e.message);
   }
@@ -2037,7 +2057,7 @@ async function connect() {
     $('headerLogoutBtn').classList.remove('hidden');
     ['titleCard','addCard','listCard'].forEach(id => $(id).classList.remove('hidden'));
     $('siteTitleInput').value = DATA.siteTitle;
-    refreshSelects();
+    refreshSelects({ keep: false });
     renderTree();
     if (DATA.legacySubjects && DATA.legacySubjects.length) {
       showMsg(msg, `Внимание: в базе найден старый формат (subjects). Данные сохранены в legacySubjects и не потеряны.`, false);
