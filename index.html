@@ -207,13 +207,87 @@
   }
   @keyframes spin { 100% { transform: rotate(360deg); } }
   .loading-text { color: var(--white); font-weight: 600; font-size: 14px; }
+
+  /* ===== diagnostics + search ===== */
+  .diag-panel, .search-panel {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: -4px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .diag-panel:empty, .search-panel:empty { display: none; }
+  .diag-head, .search-head {
+    display: flex; align-items: center; gap: 8px;
+    font-weight: 700; font-size: 12px; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px;
+  }
+  .diag-head svg, .search-head svg { color: var(--accent); flex-shrink: 0; }
+  .diag-group { margin-bottom: 8px; }
+  .diag-group:last-child { margin-bottom: 0; }
+  .diag-group-title { font-weight: 600; color: var(--text); margin-bottom: 4px; font-size: 12px; }
+  .diag-group-title.warn { color: var(--star); }
+  .diag-group-title.bad { color: var(--bad); }
+  .diag-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    margin-bottom: 4px;
+    font-family: inherit;
+    white-space: normal;
+    word-break: break-word;
+  }
+  .diag-item:hover { border-color: var(--accent); }
+  .diag-item b { color: var(--accent); margin-right: 6px; }
+  .diag-empty { color: var(--good); font-size: 12px; font-weight: 600; }
+  .search-input-wrap {
+    display: flex; gap: 8px; margin-bottom: 8px;
+  }
+  .search-input-wrap input {
+    margin-bottom: 0;
+  }
+  .search-result {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    margin-bottom: 4px;
+    font-family: inherit;
+    white-space: normal;
+    word-break: break-word;
+  }
+  .search-result:hover { border-color: var(--accent); }
+  .search-result b { color: var(--accent); }
+  .search-result .snip { color: var(--muted); font-size: 11px; margin-top: 2px; display: block; }
 </style>
 </head>
 <body>
 
 <header>
   <div class="header-title">xAdmin</div>
-  <div class="status offline" id="connStatus">Не подключено</div>
+  <div style="display:flex; align-items:center; gap:8px;">
+    <div class="status offline" id="connStatus">Не подключено</div>
+    <button class="btn btn-dark hidden" id="headerLogoutBtn" style="padding:6px 10px; font-size:12px;">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+      Выход
+    </button>
+  </div>
 </header>
 
 <div class="main-container">
@@ -284,8 +358,29 @@
     <input type="text" class="setting-input" id="newTestTitle" placeholder="Например: Аттестация 26.11.2026">
 
     <label>6. Вопросы (RAW)</label>
+    <div class="row" style="margin-bottom:8px;">
+      <button class="btn btn-dark" id="importFileBtn" style="flex:0 0 auto;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        Импорт из файла
+      </button>
+      <input type="file" id="importFileInput" accept=".txt,.text,text/plain" class="hidden">
+    </div>
     <textarea id="newTestRaw" placeholder="Иммунитет — это&#10;− способ питания клеток&#10;+ способность организма защищаться...&#10;&#10;Следующий вопрос...&#10;− вариант 1&#10;+ вариант 2"></textarea>
     <div class="status-msg" id="liveValidationMsg" style="margin-top:-8px; margin-bottom:12px;"></div>
+
+    <div class="search-panel" id="addSearchPanel">
+      <div class="search-head">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        Поиск по вопросу
+      </div>
+      <div class="search-input-wrap">
+        <input type="text" class="setting-input" id="addSearchInput" placeholder="Введите текст для поиска...">
+      </div>
+      <div id="addSearchResults"></div>
+    </div>
+
+    <div class="diag-panel" id="addDiagPanel"></div>
+
     <div class="hint">Вопросы разделяются пустой строкой. Правильный ответ начинается с <b>+</b>, неправильные с <b>−</b> или <b>-</b>.</div>
 
     <div class="row">
@@ -348,7 +443,11 @@ const ICONS = {
   edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>',
   download: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>',
   ok: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>',
-  err: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
+  err: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>',
+  warn: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>',
+  search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>',
+  upload: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>',
+  logout: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>'
 };
 
 function showMsg(el, text, ok) {
@@ -452,24 +551,334 @@ async function saveData() {
   }
 }
 
-function parseRaw(rawText) {
-  const blocks = rawText.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
+/* ============================================================
+   RAW parsing + cleanup + diagnostics
+   ============================================================ */
+
+function stripQuestionPrefix(line) {
+  let s = line.trim();
+  s = s.replace(/^\uFEFF/, '');
+  s = s.replace(/^Вопрос\s*\d+\s*[:.)\-]?\s*/i, '');
+  s = s.replace(/^\d+\s*[.):\-]\s*/, '');
+  s = s.replace(/^[a-zA-Zа-яА-Я]\s*[.):\-]\s+/, '');
+  return s.trim();
+}
+
+function stripOptionPrefix(line) {
+  let s = line.trim();
+  s = s.replace(/^\uFEFF/, '');
+  s = s.replace(/^\d+\s*[.):\-]\s*/, '');
+  s = s.replace(/^[a-zA-Zа-яА-Я]\s*[.):\-]\s+/, '');
+  return s.trim();
+}
+
+function parseOptionLine(line) {
+  const raw = line.trim();
+  if (!raw) return null;
+  if (raw.startsWith('+')) {
+    return { isCorrect: true, text: stripOptionPrefix(raw.slice(1)) };
+  }
+  if (raw.startsWith('−') || raw.startsWith('-')) {
+    return { isCorrect: false, text: stripOptionPrefix(raw.slice(1)) };
+  }
+  return null;
+}
+
+function cleanRaw(text) {
+  if (!text) return '';
+  let s = String(text);
+  s = s.replace(/^\uFEFF/, '');
+  s = s.replace(/\r\n?/g, '\n');
+  s = s.replace(/\t/g, ' ');
+
+  const lines = s.split('\n');
+  const out = [];
+  let inQuestion = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      out.push('');
+      inQuestion = false;
+      continue;
+    }
+
+    const opt = parseOptionLine(trimmed);
+    if (opt) {
+      const sign = opt.isCorrect ? '+' : '−';
+      out.push(sign + ' ' + opt.text);
+      continue;
+    }
+
+    if (!inQuestion) {
+      const cleaned = stripQuestionPrefix(trimmed);
+      if (cleaned) {
+        out.push(cleaned);
+        inQuestion = true;
+      } else {
+        out.push(trimmed);
+        inQuestion = true;
+      }
+    } else {
+      out.push(trimmed);
+    }
+  }
+
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  const collapsed = [];
+  for (let i = 0; i < out.length; i++) {
+    if (!out[i].trim() && collapsed.length && !collapsed[collapsed.length - 1].trim()) continue;
+    collapsed.push(out[i]);
+  }
+  return collapsed.join('\n');
+}
+
+function splitQuestionBlocks(cleaned) {
+  const lines = cleaned.split('\n');
+  const hasBlank = lines.some(l => !l.trim());
+
+  if (hasBlank) {
+    const blocks = [];
+    let cur = [];
+    for (const line of lines) {
+      if (!line.trim()) {
+        if (cur.length) { blocks.push(cur); cur = []; }
+      } else {
+        cur.push(line);
+      }
+    }
+    if (cur.length) blocks.push(cur);
+    return blocks;
+  }
+
+  const blocks = [];
+  let cur = [];
+  let seenOption = false;
+  for (const line of lines) {
+    const isOpt = line.startsWith('+') || line.startsWith('−') || line.startsWith('-');
+    if (!isOpt && seenOption) {
+      blocks.push(cur);
+      cur = [line];
+      seenOption = false;
+    } else {
+      cur.push(line);
+      if (isOpt) seenOption = true;
+    }
+  }
+  if (cur.length) blocks.push(cur);
+  return blocks;
+}
+
+function parseRawSmart(cleaned) {
+  const blocks = splitQuestionBlocks(cleaned);
   const out = [];
   blocks.forEach(block => {
-    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+    const lines = block.map(l => l.trim()).filter(Boolean);
     if (!lines.length) return;
     const q = lines[0];
     const opts = [];
     let correct = -1;
+    let correctCount = 0;
     for (let i = 1; i < lines.length; i++) {
       const l = lines[i];
-      if (l.startsWith('+')) { correct = opts.length; opts.push(l.slice(1).trim()); }
-      else if (l.startsWith('−') || l.startsWith('-')) { opts.push(l.slice(1).trim()); }
+      if (l.startsWith('+')) {
+        opts.push(l.slice(1).trim());
+        if (correct === -1) correct = opts.length - 1;
+        correctCount++;
+      } else if (l.startsWith('−') || l.startsWith('-')) {
+        opts.push(l.slice(1).trim());
+      }
     }
-    if (q && opts.length) out.push({ q, opts, correct });
+    if (q) out.push({ q, opts, correct, correctCount });
   });
   return out;
 }
+
+function parseRaw(rawText) {
+  return parseRawSmart(cleanRaw(rawText));
+}
+
+function diagnoseRaw(cleaned) {
+  const questions = parseRawSmart(cleaned);
+  const noPlus = [];
+  const noMinus = [];
+  const multiPlus = [];
+  const fewOpts = [];
+  const noOpts = [];
+
+  questions.forEach((qn, idx) => {
+    const optCount = qn.opts.length;
+    const plusCount = qn.correctCount;
+    const minusCount = optCount - plusCount;
+    if (optCount === 0) { noOpts.push(idx); return; }
+    if (optCount < 2) fewOpts.push(idx);
+    if (plusCount === 0) noPlus.push(idx);
+    if (minusCount === 0) noMinus.push(idx);
+    if (plusCount > 1) multiPlus.push(idx);
+  });
+
+  return { questions, noPlus, noMinus, multiPlus, fewOpts, noOpts };
+}
+
+/* ============================================================
+   Diagnostics panel rendering
+   ============================================================ */
+
+function renderDiagPanel(panelEl, textareaEl, cleaned) {
+  if (!panelEl) return;
+  if (!cleaned || !cleaned.trim()) {
+    panelEl.innerHTML = '';
+    return;
+  }
+  const d = diagnoseRaw(cleaned);
+  const total = d.questions.length;
+  if (total === 0) {
+    panelEl.innerHTML = '';
+    return;
+  }
+
+  const parts = [];
+  parts.push('<div class="diag-head">' + ICONS.warn + '<span>Диагностика: ' + total + ' вопр.</span></div>');
+
+  function group(title, cls, arr) {
+    if (!arr.length) return;
+    parts.push('<div class="diag-group">');
+    parts.push('<div class="diag-group-title ' + cls + '">' + esc(title) + ' (' + arr.length + ')</div>');
+    arr.forEach(idx => {
+      const qn = d.questions[idx];
+      const short = qn.q.length > 80 ? qn.q.slice(0, 80) + '...' : qn.q;
+      parts.push('<button type="button" class="diag-item" data-jump="' + idx + '"><b>#' + (idx + 1) + '</b>' + esc(short) + '</button>');
+    });
+    parts.push('</div>');
+  }
+
+  group('Нет правильного ответа (+)', 'bad', d.noPlus);
+  group('Нет неправильного ответа (−)', 'warn', d.noMinus);
+  group('Несколько правильных (+)', 'bad', d.multiPlus);
+  group('Меньше 2 вариантов', 'warn', d.fewOpts);
+  group('Нет вариантов', 'bad', d.noOpts);
+
+  if (!d.noPlus.length && !d.multiPlus.length && !d.noOpts.length) {
+    parts.push('<div class="diag-empty">Критических проблем нет</div>');
+  }
+
+  panelEl.innerHTML = parts.join('');
+
+  panelEl.querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.jump);
+      highlightQuestionInTextarea(textareaEl, idx, d.questions);
+    });
+  });
+}
+
+function highlightQuestionInTextarea(textareaEl, idx, questions) {
+  if (!textareaEl) return;
+  const qn = questions[idx];
+  if (!qn) return;
+  const hay = textareaEl.value;
+  const needle = qn.q.trim();
+  if (!needle) return;
+  const pos = hay.toLowerCase().indexOf(needle.toLowerCase());
+  if (pos === -1) return;
+  textareaEl.focus();
+  textareaEl.setSelectionRange(pos, pos + needle.length);
+  const before = hay.slice(0, pos);
+  const lineHeight = 20;
+  const linesBefore = before.split('\n').length - 1;
+  textareaEl.scrollTop = Math.max(0, linesBefore * lineHeight - textareaEl.clientHeight / 2);
+}
+
+/* ============================================================
+   Search panel
+   ============================================================ */
+
+function renderSearchResults(resultsEl, textareaEl, cleaned, query) {
+  if (!resultsEl) return;
+  const q = (query || '').trim().toLowerCase();
+  if (!q) { resultsEl.innerHTML = ''; return; }
+
+  const questions = parseRawSmart(cleaned);
+  const matches = [];
+  questions.forEach((qn, idx) => {
+    if (qn.q.toLowerCase().includes(q)) {
+      matches.push({ idx, qn });
+    }
+  });
+
+  if (!matches.length) {
+    resultsEl.innerHTML = '<div class="search-result" style="cursor:default; color:var(--muted);">Ничего не найдено</div>';
+    return;
+  }
+
+  resultsEl.innerHTML = matches.map(m => {
+    const short = m.qn.q.length > 100 ? m.qn.q.slice(0, 100) + '...' : m.qn.q;
+    return '<button type="button" class="search-result" data-search-jump="' + m.idx + '"><b>#' + (m.idx + 1) + '</b>' + esc(short) + '</button>';
+  }).join('');
+
+  resultsEl.querySelectorAll('[data-search-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.searchJump);
+      highlightQuestionInTextarea(textareaEl, idx, questions);
+    });
+  });
+}
+
+/* ============================================================
+   File import
+   ============================================================ */
+
+function decodeFileBuffer(buffer) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch (e) {
+    try {
+      return new TextDecoder('windows-1251').decode(buffer);
+    } catch (e2) {
+      return new TextDecoder('utf-8').decode(buffer);
+    }
+  }
+}
+
+function handleFileImport(file, textareaEl, titleInputEl, diagPanelEl, searchResultsEl, msgEl) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const buffer = reader.result;
+      const text = decodeFileBuffer(buffer);
+      const cleaned = cleanRaw(text);
+
+      if (!cleaned.trim()) {
+        if (msgEl) showMsg(msgEl, 'Файл пуст или не удалось распознать текст', false);
+        return;
+      }
+
+      if (textareaEl) {
+        textareaEl.value = cleaned;
+        textareaEl.dispatchEvent(new Event('input'));
+      }
+      if (diagPanelEl) renderDiagPanel(diagPanelEl, textareaEl, cleaned);
+      if (searchResultsEl) searchResultsEl.innerHTML = '';
+
+      const qCount = parseRawSmart(cleaned).length;
+      if (msgEl) showMsg(msgEl, 'Импортировано вопросов: ' + qCount, true);
+    } catch (e) {
+      if (msgEl) showMsg(msgEl, 'Ошибка чтения файла: ' + e.message, false);
+    }
+  };
+  reader.onerror = () => {
+    if (msgEl) showMsg(msgEl, 'Не удалось прочитать файл', false);
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/* ============================================================
+   Modal
+   ============================================================ */
 
 let _modalResolve = null;
 
@@ -544,6 +953,10 @@ function uiAlert(title, text) {
     ]
   });
 }
+
+/* ============================================================
+   Selects + tree
+   ============================================================ */
 
 const selUniversity = $('selUniversity');
 const selFaculty = $('selFaculty');
@@ -699,7 +1112,7 @@ function renderTree() {
         <div class="test-item">
           <div class="test-item-info">
             <div class="test-item-title">${ICONS.file} ${esc(test.title)}</div>
-            <div class="meta">Вопросов: ${parseRaw((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n')).length}</div>
+            <div class="meta">Вопросов: ${parseRawSmart(cleanRaw((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n'))).length}</div>
           </div>
           <div class="nav-row-actions">
             <button class="btn btn-dark" data-edit-test="${idx}">${ICONS.edit}</button>
@@ -829,14 +1242,33 @@ function editName(type, ui, fi, ci, si) {
 
 function editTest(ui, fi, ci, si, ti) {
   const test = DATA.universities[ui].faculties[fi].courses[ci].subjects[si].tests[ti];
-  
+  const initialRaw = cleanRaw((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n'));
+
   openModal({
     title: 'Редактировать зачёт',
     bodyHTML: `
       <label>Название</label>
       <input type="text" class="setting-input" id="editTestTitle" value="${esc(test.title)}">
       <label>Вопросы (RAW)</label>
-      <textarea id="editTestRaw" style="min-height:250px;">${esc((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n'))}</textarea>
+      <div class="row" style="margin-bottom:8px;">
+        <button class="btn btn-dark" id="editImportFileBtn" style="flex:0 0 auto;">
+          ${ICONS.upload}
+          Импорт из файла
+        </button>
+        <input type="file" id="editImportFileInput" accept=".txt,.text,text/plain" class="hidden">
+      </div>
+      <textarea id="editTestRaw" style="min-height:250px;">${esc(initialRaw)}</textarea>
+      <div class="search-panel" id="editSearchPanel">
+        <div class="search-head">
+          ${ICONS.search}
+          Поиск по вопросу
+        </div>
+        <div class="search-input-wrap">
+          <input type="text" class="setting-input" id="editSearchInput" placeholder="Введите текст для поиска...">
+        </div>
+        <div id="editSearchResults"></div>
+      </div>
+      <div class="diag-panel" id="editDiagPanel"></div>
     `,
     buttons: [
       { text: 'Отмена', class: 'btn-dark', value: false },
@@ -844,10 +1276,11 @@ function editTest(ui, fi, ci, si, ti) {
         text: 'Сохранить', class: 'btn-accent',
         onClick: async () => {
           const newTitle = $('editTestTitle').value.trim();
-          const newRaw = $('editTestRaw').value.trim();
+          const rawValue = $('editTestRaw').value;
+          const newRaw = cleanRaw(rawValue);
           
           if (!newTitle || !newRaw) { await uiAlert('Ошибка', 'Заполните все поля'); return false; }
-          const qs = parseRaw(newRaw);
+          const qs = parseRawSmart(newRaw);
           if (!qs.length) { await uiAlert('Ошибка', 'Не найдено вопросов'); return false; }
           const noCorrect = qs.filter(q => q.correct === -1).length;
           if (noCorrect > 0) { await uiAlert('Ошибка', 'Есть вопросы без правильного ответа (+)'); return false; }
@@ -866,6 +1299,55 @@ function editTest(ui, fi, ci, si, ti) {
       }
     ]
   });
+
+  setTimeout(() => {
+    const ta = $('editTestRaw');
+    const diag = $('editDiagPanel');
+    const searchInput = $('editSearchInput');
+    const searchResults = $('editSearchResults');
+    const importBtn = $('editImportFileBtn');
+    const importInput = $('editImportFileInput');
+
+    if (ta) {
+      ta.addEventListener('input', () => {
+        const cleaned = cleanRaw(ta.value);
+        if (diag) renderDiagPanel(diag, ta, cleaned);
+        if (searchInput && searchInput.value.trim()) {
+          renderSearchResults(searchResults, ta, cleaned, searchInput.value);
+        }
+      });
+      const cleaned = cleanRaw(ta.value);
+      if (diag) renderDiagPanel(diag, ta, cleaned);
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        const cleaned = cleanRaw(ta.value);
+        renderSearchResults(searchResults, ta, cleaned, searchInput.value);
+      });
+    }
+
+    if (importBtn && importInput) {
+      importBtn.addEventListener('click', () => importInput.click());
+      importInput.addEventListener('change', () => {
+        const f = importInput.files && importInput.files[0];
+        if (!f) return;
+        const fr = new FileReader();
+        fr.onload = () => {
+          try {
+            const text = decodeFileBuffer(fr.result);
+            const cleaned = cleanRaw(text);
+            ta.value = cleaned;
+            ta.dispatchEvent(new Event('input'));
+            importInput.value = '';
+          } catch (e) {
+            uiAlert('Ошибка', 'Не удалось прочитать файл: ' + e.message);
+          }
+        };
+        fr.readAsArrayBuffer(f);
+      });
+    }
+  }, 0);
 }
 
 async function deleteUniversity(ui) {
@@ -968,7 +1450,7 @@ $('saveSettingsBtn').onclick = () => {
   connect();
 };
 
-$('logoutBtn').onclick = async () => {
+async function doLogout() {
   const ok = await uiConfirm('Выход', 'Стереть токен?', 'Стереть', true);
   if (!ok) return;
   cfg = { token: '', repo: '' };
@@ -978,8 +1460,17 @@ $('logoutBtn').onclick = async () => {
   $('connStatus').textContent = 'Не подключено';
   $('connStatus').className = 'status offline';
   $('settingsCard').classList.remove('hidden');
+  $('headerLogoutBtn').classList.add('hidden');
   ['titleCard','addCard','listCard'].forEach(id => $(id).classList.add('hidden'));
-};
+
+  DATA = { siteTitle: 'Тесты', universities: [] };
+  currentPath = { ui: null, fi: null, ci: null, si: null };
+  $('treeBox').innerHTML = '';
+  $('siteTitleInput').value = '';
+}
+
+$('logoutBtn').onclick = doLogout;
+$('headerLogoutBtn').onclick = doLogout;
 
 $('saveTitleBtn').onclick = async () => {
   const msg = $('titleMsg');
@@ -1062,9 +1553,10 @@ $('addSubjectBtn').onclick = async () => {
 $('previewBtn').onclick = () => {
   const msg = $('addMsg');
   try {
-    const rawText = $('newTestRaw').value.trim();
-    if (!rawText) throw new Error('Текст пуст');
-    const qs = parseRaw(rawText);
+    const rawText = $('newTestRaw').value;
+    if (!rawText.trim()) throw new Error('Текст пуст');
+    const cleaned = cleanRaw(rawText);
+    const qs = parseRawSmart(cleaned);
     if (!qs.length) throw new Error('Не найдено вопросов');
     const noCorrect = qs.filter(q => q.correct === -1).length;
     if (noCorrect > 0) showMsg(msg, `Вопросов: ${qs.length}. Без правильного ответа: ${noCorrect}`, false);
@@ -1075,10 +1567,16 @@ $('previewBtn').onclick = () => {
 };
 
 $('newTestRaw').oninput = () => {
-  const rawText = $('newTestRaw').value.trim();
+  const rawText = $('newTestRaw').value;
   const msg = $('liveValidationMsg');
-  if (!rawText) { msg.className = 'status-msg'; return; }
-  const qs = parseRaw(rawText);
+  if (!rawText.trim()) {
+    msg.className = 'status-msg';
+    msg.innerHTML = '';
+    $('addDiagPanel').innerHTML = '';
+    return;
+  }
+  const cleaned = cleanRaw(rawText);
+  const qs = parseRawSmart(cleaned);
   const noCorrect = qs.filter(q => q.correct === -1).length;
   if (noCorrect > 0) {
     msg.innerHTML = ICONS.err + `<span>Найдено вопросов: ${qs.length}. Без ответа: ${noCorrect}</span>`;
@@ -1087,12 +1585,33 @@ $('newTestRaw').oninput = () => {
     msg.innerHTML = ICONS.ok + `<span>Найдено вопросов: ${qs.length}. Всё ок.</span>`;
     msg.className = 'status-msg ok';
   }
+  renderDiagPanel($('addDiagPanel'), $('newTestRaw'), cleaned);
+  if ($('addSearchInput').value.trim()) {
+    renderSearchResults($('addSearchResults'), $('newTestRaw'), cleaned, $('addSearchInput').value);
+  }
 };
+
+$('addSearchInput') && $('addSearchInput').addEventListener('input', () => {
+  const rawText = $('newTestRaw').value;
+  if (!rawText.trim()) { $('addSearchResults').innerHTML = ''; return; }
+  const cleaned = cleanRaw(rawText);
+  renderSearchResults($('addSearchResults'), $('newTestRaw'), cleaned, $('addSearchInput').value);
+});
+
+$('importFileBtn').addEventListener('click', () => {
+  $('importFileInput').click();
+});
+$('importFileInput').addEventListener('change', () => {
+  const f = $('importFileInput').files && $('importFileInput').files[0];
+  if (!f) return;
+  handleFileImport(f, $('newTestRaw'), $('newTestTitle'), $('addDiagPanel'), $('addSearchResults'), $('addMsg'));
+  $('importFileInput').value = '';
+});
 
 $('addTestBtn').onclick = async () => {
   const msg = $('addMsg');
   const title = $('newTestTitle').value.trim();
-  const rawText = $('newTestRaw').value.trim();
+  const rawText = $('newTestRaw').value;
 
   const ui = Number(selUniversity.value);
   const fi = Number(selFaculty.value);
@@ -1100,10 +1619,11 @@ $('addTestBtn').onclick = async () => {
   const si = Number(selSubject.value);
 
   if (!title) return showMsg(msg, 'Введите название зачёта', false);
-  if (!rawText) return showMsg(msg, 'Введите вопросы', false);
+  if (!rawText.trim()) return showMsg(msg, 'Введите вопросы', false);
   if (isNaN(ui) || isNaN(fi) || isNaN(ci) || isNaN(si)) return showMsg(msg, 'Выберите путь до Предмета', false);
 
-  const qs = parseRaw(rawText);
+  const cleaned = cleanRaw(rawText);
+  const qs = parseRawSmart(cleaned);
   if (!qs.length) return showMsg(msg, 'Не удалось распознать ни одного вопроса', false);
   const noCorrect = qs.filter(q => q.correct === -1).length;
   if (noCorrect > 0) return showMsg(msg, 'Ошибка: есть вопросы без правильного ответа (+)', false);
@@ -1120,13 +1640,16 @@ $('addTestBtn').onclick = async () => {
     subj.tests.push({
       id: uid('test'),
       title,
-      raw: rawText.split('\n')
+      raw: cleaned.split('\n')
     });
     await saveData();
     renderTree();
     $('newTestTitle').value = '';
     $('newTestRaw').value = '';
     $('liveValidationMsg').className = 'status-msg';
+    $('addDiagPanel').innerHTML = '';
+    $('addSearchResults').innerHTML = '';
+    $('addSearchInput').value = '';
     showMsg(msg, 'Зачёт сохранён в GitHub', true);
   } catch(e) {
     showMsg(msg, e.message, false);
@@ -1171,6 +1694,7 @@ async function connect() {
     $('connStatus').textContent = 'Онлайн';
     $('connStatus').className = 'status online';
     $('settingsCard').classList.add('hidden');
+    $('headerLogoutBtn').classList.remove('hidden');
     ['titleCard','addCard','listCard'].forEach(id => $(id).classList.remove('hidden'));
     $('siteTitleInput').value = DATA.siteTitle;
     refreshSelects();
