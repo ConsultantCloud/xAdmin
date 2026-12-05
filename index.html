@@ -537,37 +537,59 @@ async function ghPutFile(path, content, sha, message) {
   return res.json();
 }
 
+// ==== Сериализация сохранений (устранение race condition) ====
+let saveChain = Promise.resolve();
+function withSaveLock(fn) {
+  const next = saveChain.then(fn, fn);
+  saveChain = next.catch(() => {});
+  return next;
+}
+
 async function loadData() {
   const { content } = await ghGetFile('XDataBase.json');
   if (!content) return { siteTitle: 'Тесты', universities: [] };
-  const raw = JSON.parse(content);
+  let raw;
+  try { raw = JSON.parse(content); }
+  catch (e) { throw new Error('XDataBase.json содержит некорректный JSON'); }
 
-  if (raw.subjects && !raw.universities) {
-    return { siteTitle: raw.siteTitle || 'Тесты', universities: [] }; 
+  // Старый формат: { siteTitle, subjects: [...] }
+  if (raw && raw.subjects && !raw.universities) {
+    // Пытаемся мигрировать: subjects -> universities ? нет однозначного маппинга.
+    // Сохраняем в резервный ключ legacySubjects, чтобы не потерять данные.
+    return {
+      siteTitle: raw.siteTitle || 'Тесты',
+      universities: [],
+      legacySubjects: Array.isArray(raw.subjects) ? raw.subjects : []
+    };
   }
 
   return {
     siteTitle: raw.siteTitle || 'Тесты',
-    universities: Array.isArray(raw.universities) ? raw.universities : []
+    universities: Array.isArray(raw.universities) ? raw.universities : [],
+    ...(raw.legacySubjects ? { legacySubjects: raw.legacySubjects } : {})
   };
 }
 
 async function saveData() {
-  showLoading('Сохранение в GitHub...');
-  try {
-    const { sha } = await ghGetFile('XDataBase.json');
-    await ghPutFile(
-      'XDataBase.json',
-      JSON.stringify(DATA, null, 2),
-      sha,
-      'Обновление базы тестов'
-    );
-  } catch (e) {
-    console.error('saveData failed:', e);
-    throw e;
-  } finally {
-    hideLoading();
-  }
+  // Захватываем снимок данных, чтобы параллельные мутации не ломали сериализацию
+  const snapshot = JSON.parse(JSON.stringify(DATA));
+  return withSaveLock(async () => {
+    showLoading('Сохранение в GitHub...');
+    try {
+      const { sha } = await ghGetFile('XDataBase.json');
+      await ghPutFile(
+        'XDataBase.json',
+        JSON.stringify(snapshot, null, 2),
+        sha,
+        'Обновление базы тестов'
+      );
+    } catch (e) {
+      console.error('saveData failed:', e);
+      throw e;
+    } finally {
+      hideLoading();
+    }
+  });
 }
 
 /* ============================================================
@@ -603,6 +625,8 @@ function parseOptionLine(line) {
   return null;
 }
 
+// Согласованная очистка: границы вопросов определяются так же,
+// как в splitQuestionBlocks, чтобы префиксы снимались всегда.
 function cleanRaw(text) {
   if (!text) return '';
   let s = String(text);
@@ -612,7 +636,8 @@ function cleanRaw(text) {
 
   const lines = s.split('\n');
   const out = [];
-  let inQuestion = false;
+  let seenOptionInBlock = false;
+  let atStart = true; // первая строка вопроса в текущем блоке ещё не обработана?
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
@@ -620,7 +645,8 @@ function cleanRaw(text) {
 
     if (!trimmed) {
       out.push('');
-      inQuestion = false;
+      seenOptionInBlock = false;
+      atStart = true;
       continue;
     }
 
@@ -628,20 +654,23 @@ function cleanRaw(text) {
     if (opt) {
       const sign = opt.isCorrect ? '+' : '−';
       out.push(sign + ' ' + opt.text);
+      seenOptionInBlock = true;
+      atStart = false;
       continue;
     }
 
-    if (!inQuestion) {
-      const cleaned = stripQuestionPrefix(trimmed);
-      if (cleaned) {
-        out.push(cleaned);
-        inQuestion = true;
-      } else {
-        out.push(trimmed);
-        inQuestion = true;
-      }
+    // Строка без +/−
+    if (!seenOptionInBlock) {
+      // Это всё ещё начало блока (вопрос), даже если пустой строки не было
+      const cleaned = atStart ? stripQuestionPrefix(trimmed) : trimmed;
+      out.push(cleaned || trimmed);
+      atStart = false;
     } else {
-      out.push(trimmed);
+      // После вариантов — это уже начало следующего вопроса (эвристика без пустых строк)
+      const cleaned = stripQuestionPrefix(trimmed);
+      out.push(cleaned || trimmed);
+      seenOptionInBlock = false;
+      atStart = false;
     }
   }
 
@@ -699,19 +728,23 @@ function parseRawSmart(cleaned) {
     if (!lines.length) return;
     const q = lines[0];
     const opts = [];
-    let correct = -1;
-    let correctCount = 0;
+    const correctSet = [];
     for (let i = 1; i < lines.length; i++) {
       const l = lines[i];
       if (l.startsWith('+')) {
         opts.push(l.slice(1).trim());
-        if (correct === -1) correct = opts.length - 1;
-        correctCount++;
+        correctSet.push(opts.length - 1);
       } else if (l.startsWith('−') || l.startsWith('-')) {
         opts.push(l.slice(1).trim());
       }
     }
-    if (q) out.push({ q, opts, correct, correctCount });
+    if (q) out.push({
+      q,
+      opts,
+      correct: correctSet.length ? correctSet[0] : -1,
+      correctSet,
+      correctCount: correctSet.length
+    });
   });
   return out;
 }
@@ -735,10 +768,9 @@ function diagnoseRaw(cleaned) {
 
     if (optCount === 0) { noOpts.push(idx); return; }
 
-    // «Нет правильного ответа (+)» — только если + нет вовсе
     if (plusCount === 0) noPlus.push(idx);
-
-    if (minusCount === 0) noMinus.push(idx);
+    // "нет неправильного" — только если есть хотя бы 2 варианта и все правильные
+    if (minusCount === 0 && optCount >= 2) noMinus.push(idx);
     if (plusCount > 1) multiPlus.push(idx);
     if (optCount < 2) fewOpts.push(idx);
   });
@@ -810,7 +842,7 @@ function highlightQuestionInTextarea(textareaEl, idx, questions) {
   textareaEl.focus();
   textareaEl.setSelectionRange(pos, pos + needle.length);
   const before = hay.slice(0, pos);
-  const lineHeight = 20;
+  const lineHeight = parseFloat(getComputedStyle(textareaEl).lineHeight) || 20;
   const linesBefore = before.split('\n').length - 1;
   textareaEl.scrollTop = Math.max(0, linesBefore * lineHeight - textareaEl.clientHeight / 2);
 }
@@ -866,7 +898,7 @@ function decodeFileBuffer(buffer) {
   }
 }
 
-function handleFileImport(file, textareaEl, titleInputEl, diagPanelEl, searchResultsEl, msgEl) {
+function handleFileImport(file, textareaEl, diagPanelEl, searchResultsEl, msgEl) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
@@ -900,10 +932,10 @@ function handleFileImport(file, textareaEl, titleInputEl, diagPanelEl, searchRes
 }
 
 /* ============================================================
-   Modal
+   Modal — стек, чтобы вложенные модалки не ломали резолвы
    ============================================================ */
 
-let _modalResolve = null;
+const modalStack = [];
 
 function openModal({ title, bodyHTML, buttons }) {
   return new Promise(resolve => {
@@ -912,6 +944,21 @@ function openModal({ title, bodyHTML, buttons }) {
     $('uiModalBody').innerHTML = bodyHTML;
     const actionsEl = $('uiModalActions');
     actionsEl.innerHTML = '';
+
+    const entry = { resolve, closed: false };
+    modalStack.push(entry);
+
+    function doClose(result) {
+      if (entry.closed) return;
+      entry.closed = true;
+      const idx = modalStack.lastIndexOf(entry);
+      if (idx !== -1) modalStack.splice(idx, 1);
+      if (!modalStack.length) {
+        ov.classList.remove('show');
+      }
+      resolve(result);
+    }
+    entry.doClose = doClose;
 
     buttons.forEach(btnInfo => {
       const btn = document.createElement('button');
@@ -932,28 +979,22 @@ function openModal({ title, bodyHTML, buttons }) {
             btn.disabled = false;
           }
           if (result === false) return;
-          closeModal(result === undefined ? true : result);
+          doClose(result === undefined ? true : result);
         } else {
-          closeModal(btnInfo.value);
+          doClose(btnInfo.value);
         }
       });
 
       actionsEl.appendChild(btn);
     });
 
-    _modalResolve = resolve;
     ov.classList.add('show');
   });
 }
 
-function closeModal(result) {
-  const ov = $('uiModal');
-  ov.classList.remove('show');
-  if (_modalResolve) {
-    const r = _modalResolve;
-    _modalResolve = null;
-    r(result);
-  }
+function closeTopModal(result) {
+  const top = modalStack[modalStack.length - 1];
+  if (top) top.doClose(result);
 }
 
 function uiConfirm(title, text, okText = 'Да', danger = false) {
@@ -991,9 +1032,35 @@ function fillSelect(sel, items, placeholder) {
     items.map((item, i) => `<option value="${i}">${esc(item.name)}</option>`).join('');
 }
 
-function refreshSelects() {
+// Сохраняет текущий выбор, перестраивает селекты и восстанавливает выбор (если возможно)
+function refreshSelects({ ui = null, fi = null, ci = null, si = null } = {}) {
+  const curUi = ui !== null ? ui : Number(selUniversity.value);
+  const curFi = fi !== null ? fi : Number(selFaculty.value);
+  const curCi = ci !== null ? ci : Number(selCourse.value);
+  const curSi = si !== null ? si : Number(selSubject.value);
+
   fillSelect(selUniversity, DATA.universities, 'Выберите ВУЗ');
   selUniversity.dispatchEvent(new Event('change'));
+
+  if (!isNaN(curUi) && DATA.universities[curUi]) {
+    selUniversity.value = String(curUi);
+    selUniversity.dispatchEvent(new Event('change'));
+    const u = DATA.universities[curUi];
+    if (!isNaN(curFi) && u.faculties && u.faculties[curFi]) {
+      selFaculty.value = String(curFi);
+      selFaculty.dispatchEvent(new Event('change'));
+      const f = u.faculties[curFi];
+      if (!isNaN(curCi) && f.courses && f.courses[curCi]) {
+        selCourse.value = String(curCi);
+        selCourse.dispatchEvent(new Event('change'));
+        const c = f.courses[curCi];
+        if (!isNaN(curSi) && c.subjects && c.subjects[curSi]) {
+          selSubject.value = String(curSi);
+          selSubject.dispatchEvent(new Event('change'));
+        }
+      }
+    }
+  }
 }
 
 selUniversity.onchange = () => {
@@ -1063,9 +1130,9 @@ function renderTree() {
 
   let crumbsHTML = '';
   const u = currentPath.ui !== null ? DATA.universities[currentPath.ui] : null;
-  const f = u && currentPath.fi !== null ? u.faculties[currentPath.fi] : null;
-  const c = f && currentPath.ci !== null ? f.courses[currentPath.ci] : null;
-  const s = c && currentPath.si !== null ? c.subjects[currentPath.si] : null;
+  const f = u && currentPath.fi !== null && u.faculties ? u.faculties[currentPath.fi] : null;
+  const c = f && currentPath.ci !== null && f.courses ? f.courses[currentPath.ci] : null;
+  const s = c && currentPath.si !== null && c.subjects ? c.subjects[currentPath.si] : null;
 
   crumbsHTML += `<span class="crumb" data-nav="root">Главная</span>`;
   if (u) crumbsHTML += ` <span class="sep">></span> <span class="crumb" data-nav="uni">${esc(u.name)}</span>`;
@@ -1213,7 +1280,7 @@ function goBack(level) {
   renderTree();
 }
 
-function editName(type, ui, fi, ci, si) {
+async function editName(type, ui, fi, ci, si) {
   let currentName = '';
   let title = '';
   let onSave = null;
@@ -1236,6 +1303,8 @@ function editName(type, ui, fi, ci, si) {
     onSave = (newName) => { DATA.universities[ui].faculties[fi].courses[ci].subjects[si].name = newName; };
   }
 
+  const prevName = currentName;
+
   openModal({
     title: title,
     bodyHTML: `<input type="text" class="setting-input" id="editNameInput" value="${esc(currentName)}" style="margin-bottom:0;">`,
@@ -1254,6 +1323,8 @@ function editName(type, ui, fi, ci, si) {
             refreshSelects();
             return true; 
           } catch(e) {
+            // откат
+            onSave(prevName);
             await uiAlert('Ошибка', e.message);
             return false;
           }
@@ -1264,8 +1335,15 @@ function editName(type, ui, fi, ci, si) {
 }
 
 function editTest(ui, fi, ci, si, ti) {
-  const test = DATA.universities[ui].faculties[fi].courses[ci].subjects[si].tests[ti];
+  const subj = DATA.universities?.[ui]?.faculties?.[fi]?.courses?.[ci]?.subjects?.[si];
+  const test = subj && subj.tests ? subj.tests[ti] : null;
+  if (!test) {
+    uiAlert('Ошибка', 'Тест не найден (возможно, данные устарели). Обновите список.');
+    return;
+  }
   const initialRaw = cleanRaw((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n'));
+  const prevTitle = test.title;
+  const prevRaw = Array.isArray(test.raw) ? test.raw.slice() : [test.raw || ''];
 
   openModal({
     title: 'Редактировать зачёт',
@@ -1281,6 +1359,7 @@ function editTest(ui, fi, ci, si, ti) {
         <input type="file" id="editImportFileInput" accept=".txt,.text,text/plain" class="hidden">
       </div>
       <textarea id="editTestRaw" style="min-height:250px;">${esc(initialRaw)}</textarea>
+      <div class="status-msg" id="editLiveValidationMsg" style="margin-top:-8px; margin-bottom:12px;"></div>
       <div class="search-panel" id="editSearchPanel">
         <div class="search-head">
           ${ICONS.search}
@@ -1307,6 +1386,8 @@ function editTest(ui, fi, ci, si, ti) {
           if (!qs.length) { await uiAlert('Ошибка', 'Не найдено вопросов'); return false; }
           const noCorrect = qs.filter(q => q.correct === -1).length;
           if (noCorrect > 0) { await uiAlert('Ошибка', 'Есть вопросы без правильного ответа (+)'); return false; }
+          const multi = qs.filter(q => q.correctCount > 1).length;
+          if (multi > 0) { await uiAlert('Ошибка', `Есть вопросы с несколькими правильными ответами (+): ${multi}. Поддерживается только один правильный ответ на вопрос.`); return false; }
 
           try {
             test.title = newTitle;
@@ -1315,6 +1396,9 @@ function editTest(ui, fi, ci, si, ti) {
             renderTree();
             return true;
           } catch(e) {
+            // откат
+            test.title = prevTitle;
+            test.raw = prevRaw;
             await uiAlert('Ошибка', e.message);
             return false;
           }
@@ -1330,6 +1414,27 @@ function editTest(ui, fi, ci, si, ti) {
     const searchResults = $('editSearchResults');
     const importBtn = $('editImportFileBtn');
     const importInput = $('editImportFileInput');
+    const liveMsg = $('editLiveValidationMsg');
+
+    function validateLive() {
+      if (!liveMsg) return;
+      const raw = ta.value;
+      if (!raw.trim()) { liveMsg.className = 'status-msg'; liveMsg.innerHTML = ''; return; }
+      const cleaned = cleanRaw(raw);
+      const qs = parseRawSmart(cleaned);
+      const noCorrect = qs.filter(q => q.correct === -1).length;
+      const multi = qs.filter(q => q.correctCount > 1).length;
+      if (noCorrect > 0 || multi > 0) {
+        const parts = [];
+        if (noCorrect) parts.push('без ответа: ' + noCorrect);
+        if (multi) parts.push('с несколькими +: ' + multi);
+        liveMsg.innerHTML = ICONS.err + `<span>Вопросов: ${qs.length}. ${parts.join('; ')}</span>`;
+        liveMsg.className = 'status-msg err';
+      } else if (qs.length > 0) {
+        liveMsg.innerHTML = ICONS.ok + `<span>Вопросов: ${qs.length}. Всё ок.</span>`;
+        liveMsg.className = 'status-msg ok';
+      }
+    }
 
     if (ta) {
       ta.addEventListener('input', () => {
@@ -1338,9 +1443,11 @@ function editTest(ui, fi, ci, si, ti) {
         if (searchInput && searchInput.value.trim()) {
           renderSearchResults(searchResults, ta, cleaned, searchInput.value);
         }
+        validateLive();
       });
       const cleaned = cleanRaw(ta.value);
       if (diag) renderDiagPanel(diag, ta, cleaned);
+      validateLive();
     }
 
     if (searchInput) {
@@ -1376,6 +1483,7 @@ function editTest(ui, fi, ci, si, ti) {
 async function deleteUniversity(ui) {
   const ok = await uiConfirm('Удаление', `Удалить ВУЗ «${DATA.universities[ui].name}» и всё его содержимое?`, 'Удалить', true);
   if (!ok) return;
+  const backup = DATA.universities.slice();
   DATA.universities.splice(ui, 1);
   try {
     await saveData();
@@ -1383,8 +1491,8 @@ async function deleteUniversity(ui) {
     renderTree();
     refreshSelects();
   } catch(e) {
+    DATA.universities = backup;
     await uiAlert('Не удалось сохранить', e.message);
-    DATA = await loadData();
     renderTree();
   }
 }
@@ -1392,15 +1500,18 @@ async function deleteUniversity(ui) {
 async function deleteFaculty(ui, fi) {
   const ok = await uiConfirm('Удаление', 'Удалить факультет и всё его содержимое?', 'Удалить', true);
   if (!ok) return;
-  DATA.universities[ui].faculties.splice(fi, 1);
+  const u = DATA.universities[ui];
+  if (!u || !u.faculties) return;
+  const backup = u.faculties.slice();
+  u.faculties.splice(fi, 1);
   try {
     await saveData();
     currentPath.fi = null; currentPath.ci = null; currentPath.si = null;
     renderTree();
     refreshSelects();
   } catch(e) {
+    u.faculties = backup;
     await uiAlert('Не удалось сохранить', e.message);
-    DATA = await loadData();
     renderTree();
   }
 }
@@ -1408,15 +1519,18 @@ async function deleteFaculty(ui, fi) {
 async function deleteCourse(ui, fi, ci) {
   const ok = await uiConfirm('Удаление', 'Удалить курс и всё его содержимое?', 'Удалить', true);
   if (!ok) return;
-  DATA.universities[ui].faculties[fi].courses.splice(ci, 1);
+  const f = DATA.universities?.[ui]?.faculties?.[fi];
+  if (!f || !f.courses) return;
+  const backup = f.courses.slice();
+  f.courses.splice(ci, 1);
   try {
     await saveData();
     currentPath.ci = null; currentPath.si = null;
     renderTree();
     refreshSelects();
   } catch(e) {
+    f.courses = backup;
     await uiAlert('Не удалось сохранить', e.message);
-    DATA = await loadData();
     renderTree();
   }
 }
@@ -1424,15 +1538,18 @@ async function deleteCourse(ui, fi, ci) {
 async function deleteSubject(ui, fi, ci, si) {
   const ok = await uiConfirm('Удаление', 'Удалить предмет и всё его содержимое?', 'Удалить', true);
   if (!ok) return;
-  DATA.universities[ui].faculties[fi].courses[ci].subjects.splice(si, 1);
+  const c = DATA.universities?.[ui]?.faculties?.[fi]?.courses?.[ci];
+  if (!c || !c.subjects) return;
+  const backup = c.subjects.slice();
+  c.subjects.splice(si, 1);
   try {
     await saveData();
     currentPath.si = null;
     renderTree();
     refreshSelects();
   } catch(e) {
+    c.subjects = backup;
     await uiAlert('Не удалось сохранить', e.message);
-    DATA = await loadData();
     renderTree();
   }
 }
@@ -1458,7 +1575,6 @@ async function deleteTest(ui, fi, ci, si, ti) {
   try {
     await saveData();
     renderTree();
-    refreshSelects();
   } catch (e) {
     subj.tests = backup;
     await uiAlert('Не удалось сохранить', e.message || String(e));
@@ -1499,11 +1615,13 @@ $('saveTitleBtn').onclick = async () => {
   const msg = $('titleMsg');
   const newTitle = $('siteTitleInput').value.trim();
   if (!newTitle) return showMsg(msg, 'Введи название', false);
+  const prev = DATA.siteTitle;
   try {
     DATA.siteTitle = newTitle;
     await saveData();
     showMsg(msg, 'Название сохранено', true);
   } catch(e) {
+    DATA.siteTitle = prev;
     showMsg(msg, e.message, false);
   }
 };
@@ -1512,11 +1630,18 @@ $('addUniversityBtn').onclick = async () => {
   const name = $('newUniversityName').value.trim();
   if (!name) return uiAlert('Ошибка', 'Введите название ВУЗа');
   if (DATA.universities.some(u => u.name.toLowerCase() === name.toLowerCase())) return uiAlert('Ошибка', 'Такой ВУЗ уже есть');
-  DATA.universities.push({ name, faculties: [] });
-  await saveData();
-  $('newUniversityName').value = '';
-  renderTree();
-  refreshSelects();
+  const item = { name, faculties: [] };
+  DATA.universities.push(item);
+  try {
+    await saveData();
+    $('newUniversityName').value = '';
+    renderTree();
+    refreshSelects();
+  } catch (e) {
+    const i = DATA.universities.indexOf(item);
+    if (i !== -1) DATA.universities.splice(i, 1);
+    await uiAlert('Не удалось сохранить', e.message);
+  }
 };
 
 $('addFacultyBtn').onclick = async () => {
@@ -1524,15 +1649,21 @@ $('addFacultyBtn').onclick = async () => {
   const ui = Number(selUniversity.value);
   if (!name) return uiAlert('Ошибка', 'Введите название Факультета');
   if (isNaN(ui) || !DATA.universities[ui]) return uiAlert('Ошибка', 'Сначала выберите ВУЗ');
-  if (!DATA.universities[ui].faculties) DATA.universities[ui].faculties = [];
-  if (DATA.universities[ui].faculties.some(f => f.name.toLowerCase() === name.toLowerCase())) return uiAlert('Ошибка', 'Такой факультет уже есть');
-  DATA.universities[ui].faculties.push({ name, courses: [] });
-  await saveData();
-  $('newFacultyName').value = '';
-  renderTree();
-  refreshSelects();
-  selUniversity.value = ui;
-  selUniversity.dispatchEvent(new Event('change'));
+  const u = DATA.universities[ui];
+  if (!u.faculties) u.faculties = [];
+  if (u.faculties.some(f => f.name.toLowerCase() === name.toLowerCase())) return uiAlert('Ошибка', 'Такой факультет уже есть');
+  const item = { name, courses: [] };
+  u.faculties.push(item);
+  try {
+    await saveData();
+    $('newFacultyName').value = '';
+    renderTree();
+    refreshSelects({ ui });
+  } catch (e) {
+    const i = u.faculties.indexOf(item);
+    if (i !== -1) u.faculties.splice(i, 1);
+    await uiAlert('Не удалось сохранить', e.message);
+  }
 };
 
 $('addCourseBtn').onclick = async () => {
@@ -1541,16 +1672,22 @@ $('addCourseBtn').onclick = async () => {
   const fi = Number(selFaculty.value);
   if (!name) return uiAlert('Ошибка', 'Введите название Курса');
   if (isNaN(ui) || isNaN(fi)) return uiAlert('Ошибка', 'Выберите ВУЗ и Факультет');
-  const f = DATA.universities[ui].faculties[fi];
+  const f = DATA.universities?.[ui]?.faculties?.[fi];
+  if (!f) return uiAlert('Ошибка', 'Факультет не найден');
   if (!f.courses) f.courses = [];
   if (f.courses.some(c => c.name.toLowerCase() === name.toLowerCase())) return uiAlert('Ошибка', 'Такой курс уже есть');
-  f.courses.push({ name, subjects: [] });
-  await saveData();
-  $('newCourseName').value = '';
-  renderTree();
-  refreshSelects();
-  selUniversity.value = ui; selUniversity.dispatchEvent(new Event('change'));
-  selFaculty.value = fi; selFaculty.dispatchEvent(new Event('change'));
+  const item = { name, subjects: [] };
+  f.courses.push(item);
+  try {
+    await saveData();
+    $('newCourseName').value = '';
+    renderTree();
+    refreshSelects({ ui, fi });
+  } catch (e) {
+    const i = f.courses.indexOf(item);
+    if (i !== -1) f.courses.splice(i, 1);
+    await uiAlert('Не удалось сохранить', e.message);
+  }
 };
 
 $('addSubjectBtn').onclick = async () => {
@@ -1560,17 +1697,22 @@ $('addSubjectBtn').onclick = async () => {
   const ci = Number(selCourse.value);
   if (!name) return uiAlert('Ошибка', 'Введите название Предмета');
   if (isNaN(ui) || isNaN(fi) || isNaN(ci)) return uiAlert('Ошибка', 'Выберите ВУЗ, Факультет и Курс');
-  const c = DATA.universities[ui].faculties[fi].courses[ci];
+  const c = DATA.universities?.[ui]?.faculties?.[fi]?.courses?.[ci];
+  if (!c) return uiAlert('Ошибка', 'Курс не найден');
   if (!c.subjects) c.subjects = [];
   if (c.subjects.some(s => s.name.toLowerCase() === name.toLowerCase())) return uiAlert('Ошибка', 'Такой предмет уже есть');
-  c.subjects.push({ name, tests: [] });
-  await saveData();
-  $('newSubjectName').value = '';
-  renderTree();
-  refreshSelects();
-  selUniversity.value = ui; selUniversity.dispatchEvent(new Event('change'));
-  selFaculty.value = fi; selFaculty.dispatchEvent(new Event('change'));
-  selCourse.value = ci; selCourse.dispatchEvent(new Event('change'));
+  const item = { name, tests: [] };
+  c.subjects.push(item);
+  try {
+    await saveData();
+    $('newSubjectName').value = '';
+    renderTree();
+    refreshSelects({ ui, fi, ci });
+  } catch (e) {
+    const i = c.subjects.indexOf(item);
+    if (i !== -1) c.subjects.splice(i, 1);
+    await uiAlert('Не удалось сохранить', e.message);
+  }
 };
 
 $('previewBtn').onclick = () => {
@@ -1582,8 +1724,15 @@ $('previewBtn').onclick = () => {
     const qs = parseRawSmart(cleaned);
     if (!qs.length) throw new Error('Не найдено вопросов');
     const noCorrect = qs.filter(q => q.correct === -1).length;
-    if (noCorrect > 0) showMsg(msg, `Вопросов: ${qs.length}. Без правильного ответа: ${noCorrect}`, false);
-    else showMsg(msg, `Вопросов: ${qs.length}. Все с ответами.`, true);
+    const multi = qs.filter(q => q.correctCount > 1).length;
+    if (noCorrect > 0 || multi > 0) {
+      const parts = [];
+      if (noCorrect) parts.push('без правильного ответа: ' + noCorrect);
+      if (multi) parts.push('с несколькими правильными: ' + multi);
+      showMsg(msg, `Вопросов: ${qs.length}. ${parts.join('; ')}`, false);
+    } else {
+      showMsg(msg, `Вопросов: ${qs.length}. Все с ответами.`, true);
+    }
   } catch(e) {
     showMsg(msg, e.message, false);
   }
@@ -1601,8 +1750,12 @@ $('newTestRaw').oninput = () => {
   const cleaned = cleanRaw(rawText);
   const qs = parseRawSmart(cleaned);
   const noCorrect = qs.filter(q => q.correct === -1).length;
-  if (noCorrect > 0) {
-    msg.innerHTML = ICONS.err + `<span>Найдено вопросов: ${qs.length}. Без ответа: ${noCorrect}</span>`;
+  const multi = qs.filter(q => q.correctCount > 1).length;
+  if (noCorrect > 0 || multi > 0) {
+    const parts = [];
+    if (noCorrect) parts.push('без ответа: ' + noCorrect);
+    if (multi) parts.push('с несколькими +: ' + multi);
+    msg.innerHTML = ICONS.err + `<span>Найдено вопросов: ${qs.length}. ${parts.join('; ')}</span>`;
     msg.className = 'status-msg err';
   } else if (qs.length > 0) {
     msg.innerHTML = ICONS.ok + `<span>Найдено вопросов: ${qs.length}. Всё ок.</span>`;
@@ -1614,7 +1767,7 @@ $('newTestRaw').oninput = () => {
   }
 };
 
-$('addSearchInput') && $('addSearchInput').addEventListener('input', () => {
+$('addSearchInput').addEventListener('input', () => {
   const rawText = $('newTestRaw').value;
   if (!rawText.trim()) { $('addSearchResults').innerHTML = ''; return; }
   const cleaned = cleanRaw(rawText);
@@ -1627,7 +1780,7 @@ $('importFileBtn').addEventListener('click', () => {
 $('importFileInput').addEventListener('change', () => {
   const f = $('importFileInput').files && $('importFileInput').files[0];
   if (!f) return;
-  handleFileImport(f, $('newTestRaw'), $('newTestTitle'), $('addDiagPanel'), $('addSearchResults'), $('addMsg'));
+  handleFileImport(f, $('newTestRaw'), $('addDiagPanel'), $('addSearchResults'), $('addMsg'));
   $('importFileInput').value = '';
 });
 
@@ -1645,26 +1798,33 @@ $('addTestBtn').onclick = async () => {
   if (!rawText.trim()) return showMsg(msg, 'Введите вопросы', false);
   if (isNaN(ui) || isNaN(fi) || isNaN(ci) || isNaN(si)) return showMsg(msg, 'Выберите путь до Предмета', false);
 
+  const subj = DATA.universities?.[ui]?.faculties?.[fi]?.courses?.[ci]?.subjects?.[si];
+  if (!subj) return showMsg(msg, 'Предмет не найден (обновите данные)', false);
+
   const cleaned = cleanRaw(rawText);
   const qs = parseRawSmart(cleaned);
   if (!qs.length) return showMsg(msg, 'Не удалось распознать ни одного вопроса', false);
   const noCorrect = qs.filter(q => q.correct === -1).length;
   if (noCorrect > 0) return showMsg(msg, 'Ошибка: есть вопросы без правильного ответа (+)', false);
+  const multi = qs.filter(q => q.correctCount > 1).length;
+  if (multi > 0) return showMsg(msg, `Ошибка: есть вопросы с несколькими правильными ответами (+): ${multi}. Поддерживается только один правильный ответ на вопрос.`, false);
 
-  const subj = DATA.universities[ui].faculties[fi].courses[ci].subjects[si];
   if (!subj.tests) subj.tests = [];
   if (subj.tests.some(t => t.title.toLowerCase() === title.toLowerCase())) return showMsg(msg, 'Зачёт с таким названием уже есть', false);
 
   const btn = $('addTestBtn');
+  const originalText = btn.textContent;
   btn.textContent = 'Сохранение...';
   btn.disabled = true;
 
+  const newTest = {
+    id: uid('test'),
+    title,
+    raw: cleaned.split('\n')
+  };
+  subj.tests.push(newTest);
+
   try {
-    subj.tests.push({
-      id: uid('test'),
-      title,
-      raw: cleaned.split('\n')
-    });
     await saveData();
     renderTree();
     $('newTestTitle').value = '';
@@ -1675,9 +1835,12 @@ $('addTestBtn').onclick = async () => {
     $('addSearchInput').value = '';
     showMsg(msg, 'Зачёт сохранён в GitHub', true);
   } catch(e) {
+    // откат
+    const i = subj.tests.indexOf(newTest);
+    if (i !== -1) subj.tests.splice(i, 1);
     showMsg(msg, e.message, false);
   } finally {
-    btn.textContent = 'Сохранить в GitHub';
+    btn.textContent = originalText;
     btn.disabled = false;
   }
 };
@@ -1714,6 +1877,7 @@ async function connect() {
   showLoading('Загрузка данных...');
   try {
     DATA = await loadData();
+    currentPath = { ui: null, fi: null, ci: null, si: null };
     $('connStatus').textContent = 'Онлайн';
     $('connStatus').className = 'status online';
     $('settingsCard').classList.add('hidden');
@@ -1722,6 +1886,9 @@ async function connect() {
     $('siteTitleInput').value = DATA.siteTitle;
     refreshSelects();
     renderTree();
+    if (DATA.legacySubjects && DATA.legacySubjects.length) {
+      showMsg(msg, `Внимание: в базе найден старый формат (subjects). Данные сохранены в legacySubjects и не потеряны.`, false);
+    }
   } catch(e) {
     $('connStatus').textContent = 'Ошибка';
     $('connStatus').className = 'status offline';
@@ -1744,11 +1911,11 @@ async function connect() {
   $('repoInput').value = cfg.repo;
 
   $('uiModal').addEventListener('click', (e) => {
-    if (e.target === $('uiModal')) closeModal(false);
+    if (e.target === $('uiModal')) closeTopModal(false);
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && $('uiModal').classList.contains('show')) {
-      closeModal(false);
+      closeTopModal(false);
     }
   });
 
