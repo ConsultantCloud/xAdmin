@@ -300,14 +300,15 @@
   /* Статистика */
   .stats-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
     gap: 8px;
+    margin-bottom: 16px;
   }
   .stat-item {
     background: var(--panel2);
     border: 1px solid var(--border);
     border-radius: 6px;
-    padding: 8px 10px;
+    padding: 8px;
     text-align: center;
     display: flex;
     flex-direction: column;
@@ -318,6 +319,15 @@
   .stat-item .lbl { font-size: 11px; color: var(--muted); line-height: 1.2; }
   .stat-item.bad .val { color: var(--bad); }
   .stat-item.good .val { color: var(--good); }
+  
+  .stat-section { margin-bottom: 16px; }
+  .stat-section h3 { font-size: 14px; color: var(--white); margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  
+  .stat-bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; }
+  .stat-bar-label { width: 60px; text-align: right; color: var(--muted); }
+  .stat-bar-track { flex: 1; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; }
+  .stat-bar-fill { height: 100%; background: var(--accent); border-radius: 4px; }
+  .stat-bar-val { width: 30px; text-align: left; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -414,8 +424,6 @@
     </div>
     <textarea id="newTestRaw" placeholder="Иммунитет — это&#10;− способ питания клеток&#10;+ способность организма защищаться...&#10;&#10;Следующий вопрос...&#10;− вариант 1&#10;+ вариант 2"></textarea>
     
-    <div class="status-msg" id="liveValidationMsg" style="margin-top:-8px; margin-bottom:12px;"></div>
-
     <div class="search-panel" id="addSearchPanel">
       <div class="search-head">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -963,11 +971,13 @@ function handleFileImport(file, textareaEl, diagPanelEl, searchResultsEl, msgEl)
 
 const modalStack = [];
 
-function openModal({ title, bodyHTML, buttons }) {
+function openModal({ title, bodyHTML, buttons, bodyStyle = '' }) {
   return new Promise(resolve => {
     const ov = $('uiModal');
     $('uiModalTitle').textContent = title;
     $('uiModalBody').innerHTML = bodyHTML;
+    $('uiModalBody').style.cssText = bodyStyle;
+    
     const actionsEl = $('uiModalActions');
     actionsEl.innerHTML = '';
 
@@ -1060,54 +1070,147 @@ function showStatsModal() {
     return uiAlert('Статистика', 'Не удалось распознать ни одного вопроса.');
   }
 
-  let noCorrect = 0;
-  let noMinus = 0;
-  let fewOpts = 0;
-  let twoPlus = 0;
-  let threePlus = 0;
-  let totalOpts = 0;
+  // Анализ
+  let noCorrect = 0, noMinus = 0, fewOpts = 0, twoPlus = 0, threePlus = 0;
+  let totalOpts = 0, minQ = Infinity, maxQ = 0, minO = Infinity, maxO = 0;
+  let shortQ = 0, shortO = 0;
   const counts = {};
+  const qTexts = {};
+  const duplicates = [];
 
   questions.forEach(q => {
     if (q.correct === -1) noCorrect++;
     const optCount = q.opts.length;
     totalOpts += optCount;
-    const minusCount = optCount - q.correctCount;
     
-    if (minusCount === 0 && optCount >= 2) noMinus++;
     if (optCount < 2) fewOpts++;
-    
     if (q.correctCount === 2) twoPlus++;
     if (q.correctCount >= 3) threePlus++;
     
     if (q.correctCount > 0) {
       counts[q.correctCount] = (counts[q.correctCount] || 0) + 1;
     }
+
+    // Длины
+    if (q.q.length > maxQ) maxQ = q.q.length;
+    if (q.q.length < minQ) minQ = q.q.length;
+    if (q.q.length < 5) shortQ++;
+
+    q.opts.forEach(o => {
+      if (o.length > maxO) maxO = o.length;
+      if (o.length < minO) minO = o.length;
+      if (o.length < 3) shortO++;
+    });
+
+    // Дубликаты вопросов
+    const t = q.q.toLowerCase().trim();
+    if (qTexts[t]) {
+      duplicates.push({ q: q.q, idx: qTexts[t].idx });
+    } else {
+      qTexts[t] = { idx: questions.indexOf(q) };
+    }
   });
 
   const avgOpts = (totalOpts / questions.length).toFixed(1);
+  const avgQ = (questions.reduce((acc, q) => acc + q.q.length, 0) / questions.length).toFixed(0);
 
-  let html = `<div class="stats-grid">`;
-  html += `<div class="stat-item"><div class="val">${questions.length}</div><div class="lbl">Всего вопросов</div></div>`;
-  html += `<div class="stat-item"><div class="val">${avgOpts}</div><div class="lbl">Ср. вариантов</div></div>`;
-  
+  let html = '';
+
+  // Вкладка: Общее
+  html += `<div class="stat-section">
+    <h3>Общие показатели</h3>
+    <div class="stats-grid">
+      <div class="stat-item"><div class="val">${questions.length}</div><div class="lbl">Вопросов</div></div>
+      <div class="stat-item"><div class="val">${totalOpts}</div><div class="lbl">Всего вариантов</div></div>
+      <div class="stat-item"><div class="val">${avgOpts}</div><div class="lbl">Ср. вариантов</div></div>
+      <div class="stat-item"><div class="val">${avgQ}</div><div class="lbl">Ср. длина вопроса</div></div>
+      <div class="stat-item"><div class="val">${minQ}-${maxQ}</div><div class="lbl">Длина вопроса</div></div>
+      <div class="stat-item"><div class="val">${minO}-${maxO}</div><div class="lbl">Длина варианта</div></div>
+    </div>
+  </div>`;
+
+  // Вкладка: Распределение
+  html += `<div class="stat-section">
+    <h3>Распределение правильных (+)</h3>
+    <div class="stats-grid">`;
   Object.keys(counts).sort((a,b)=>a-b).forEach(c => {
-    const cls = c === 1 ? 'good' : '';
-    html += `<div class="stat-item ${cls}"><div class="val">${counts[c]}</div><div class="lbl">С ${c} (+) ответом</div></div>`;
+    html += `<div class="stat-item ${c === 1 ? 'good' : ''}"><div class="val">${counts[c]}</div><div class="lbl">С ${c} (+)</div></div>`;
   });
-
-  if (noCorrect > 0) html += `<div class="stat-item bad"><div class="val">${noCorrect}</div><div class="lbl">Без (+) ответа</div></div>`;
-  if (twoPlus > 0) html += `<div class="stat-item"><div class="val">${twoPlus}</div><div class="lbl">С 2 (+)</div></div>`;
-  if (threePlus > 0) html += `<div class="stat-item"><div class="val">${threePlus}</div><div class="lbl">С 3+ (+)</div></div>`;
-  
+  if (twoPlus > 0) html += `<div class="stat-item"><div class="val">${twoPlus}</div><div class="lbl">Ровно 2 (+)</div></div>`;
+  if (threePlus > 0) html += `<div class="stat-item"><div class="val">${threePlus}</div><div class="lbl">3+ (+)</div></div>`;
   html += `</div>`;
+
+  // Гистограмма
+  const maxCount = Math.max(...Object.values(counts), 1);
+  html += `<div style="margin-top:12px;">`;
+  Object.keys(counts).sort((a,b)=>a-b).forEach(c => {
+    const pct = (counts[c] / maxCount) * 100;
+    html += `<div class="stat-bar-row">
+      <div class="stat-bar-label">${c} (+)</div>
+      <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${pct}%;"></div></div>
+      <div class="stat-bar-val">${counts[c]}</div>
+    </div>`;
+  });
+  html += `</div></div>`;
+
+  // Вкладка: Ошибки
+  html += `<div class="stat-section">
+    <h3>Ошибки и предупреждения</h3>
+    <div class="stats-grid">
+      <div class="stat-item ${noCorrect > 0 ? 'bad' : 'good'}"><div class="val">${noCorrect}</div><div class="lbl">Без (+)</div></div>
+      <div class="stat-item ${noMinus > 0 ? 'bad' : 'good'}"><div class="val">${noMinus}</div><div class="lbl">Без (−)</div></div>
+      <div class="stat-item ${fewOpts > 0 ? 'bad' : 'good'}"><div class="val">${fewOpts}</div><div class="lbl">&lt; 2 вариантов</div></div>
+    </div>
+  </div>`;
+
+  // Вкладка: Тексты
+  html += `<div class="stat-section">
+    <h3>Анализ текста</h3>
+    <div class="stats-grid">
+      <div class="stat-item ${shortQ > 0 ? 'bad' : 'good'}"><div class="val">${shortQ}</div><div class="lbl">Коротких вопросов</div></div>
+      <div class="stat-item ${shortO > 0 ? 'bad' : 'good'}"><div class="val">${shortO}</div><div class="lbl">Коротких вариантов</div></div>
+      <div class="stat-item ${duplicates.length > 0 ? 'bad' : 'good'}"><div class="val">${duplicates.length}</div><div class="lbl">Дубликатов вопросов</div></div>
+    </div>
+    ${duplicates.length > 0 ? `<div style="margin-top:8px; font-size:12px; color:var(--bad);">
+      <b>Дубликаты:</b> ${duplicates.slice(0, 5).map(d => `«${esc(d.q.slice(0, 40))}...»`).join(', ')}
+      ${duplicates.length > 5 ? ` и ещё ${duplicates.length - 5}` : ''}
+    </div>` : ''}
+  </div>`;
+
+  const buttons = [
+    {
+      text: 'Скачать JSON',
+      class: 'btn-dark',
+      onClick: () => {
+        const json = JSON.stringify({ stats: { total: questions.length, counts, noCorrect, noMinus, fewOpts, duplicates: duplicates.length }, questions }, null, 2);
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'stats.json';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+      }
+    },
+    {
+      text: 'Скачать CSV',
+      class: 'btn-dark',
+      onClick: () => {
+        let csv = 'Вопрос,Вариантов,Правильных\n';
+        questions.forEach(q => {
+          csv += `"${q.q.replace(/"/g, '""')}",${q.opts.length},${q.correctCount}\n`;
+        });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'stats.csv';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+      }
+    },
+    { text: 'Закрыть', class: 'btn-accent', value: true }
+  ];
 
   openModal({
     title: 'Статистика RAW',
     bodyHTML: html,
-    buttons: [
-      { text: 'Закрыть', class: 'btn-accent', value: true }
-    ]
+    buttons,
+    bodyStyle: 'max-height: 60vh; overflow-y: auto; padding-right: 8px;'
   });
 }
 
@@ -1454,7 +1557,6 @@ function editTest(ui, fi, ci, si, ti) {
         <input type="file" id="editImportFileInput" accept=".txt,.text,text/plain" class="hidden">
       </div>
       <textarea id="editTestRaw" style="min-height:250px;">${esc(initialRaw)}</textarea>
-      <div class="status-msg" id="editLiveValidationMsg" style="margin-top:-8px; margin-bottom:12px;"></div>
       <div class="search-panel" id="editSearchPanel">
         <div class="search-head">
           ${ICONS.search}
@@ -1504,30 +1606,6 @@ function editTest(ui, fi, ci, si, ti) {
     const searchResults = $('editSearchResults');
     const importBtn = $('editImportFileBtn');
     const importInput = $('editImportFileInput');
-    const liveMsg = $('editLiveValidationMsg');
-
-    function validateLive() {
-      if (!liveMsg) return;
-      const raw = ta.value;
-      if (!raw.trim()) { liveMsg.className = 'status-msg'; liveMsg.innerHTML = ''; return; }
-      const cleaned = cleanRaw(raw);
-      const qs = parseRawSmart(cleaned);
-      const noCorrect = qs.filter(q => q.correct === -1).length;
-      
-      const counts = {};
-      qs.forEach(q => {
-        if (q.correctCount > 0) counts[q.correctCount] = (counts[q.correctCount] || 0) + 1;
-      });
-
-      const parts = [`Найдено: ${qs.length}`];
-      Object.keys(counts).sort((a,b)=>a-b).forEach(c => {
-        parts.push(`с ${c} (+): ${counts[c]}`);
-      });
-      if (noCorrect) parts.push(`без ответа: ${noCorrect}`);
-
-      liveMsg.innerHTML = ICONS.ok + '<span>' + parts.map(esc).join('. ') + '</span>';
-      liveMsg.className = 'status-msg ok';
-    }
 
     if (ta) {
       ta.addEventListener('input', () => {
@@ -1536,11 +1614,9 @@ function editTest(ui, fi, ci, si, ti) {
         if (searchInput && searchInput.value.trim()) {
           renderSearchResults(searchResults, ta, cleaned, searchInput.value);
         }
-        validateLive();
       });
       const cleaned = cleanRaw(ta.value);
       if (diag) renderDiagPanel(diag, ta, cleaned);
-      validateLive();
     }
 
     if (searchInput) {
@@ -1837,31 +1913,11 @@ $('previewBtn').onclick = () => {
 
 $('newTestRaw').oninput = () => {
   const rawText = $('newTestRaw').value;
-  const msg = $('liveValidationMsg');
   if (!rawText.trim()) {
-    msg.className = 'status-msg';
-    msg.innerHTML = '';
     $('addDiagPanel').innerHTML = '';
     return;
   }
   const cleaned = cleanRaw(rawText);
-  const qs = parseRawSmart(cleaned);
-  const noCorrect = qs.filter(q => q.correct === -1).length;
-
-  const counts = {};
-  qs.forEach(q => {
-    if (q.correctCount > 0) counts[q.correctCount] = (counts[q.correctCount] || 0) + 1;
-  });
-
-  const parts = [`Найдено: ${qs.length}`];
-  Object.keys(counts).sort((a,b)=>a-b).forEach(c => {
-    parts.push(`с ${c} (+): ${counts[c]}`);
-  });
-  if (noCorrect) parts.push(`без ответа: ${noCorrect}`);
-
-  msg.innerHTML = ICONS.ok + '<span>' + parts.map(esc).join('. ') + '</span>';
-  msg.className = 'status-msg ok';
-
   renderDiagPanel($('addDiagPanel'), $('newTestRaw'), cleaned);
   if ($('addSearchInput').value.trim()) {
     renderSearchResults($('addSearchResults'), $('newTestRaw'), cleaned, $('addSearchInput').value);
@@ -1928,7 +1984,6 @@ $('addTestBtn').onclick = async () => {
     renderTree();
     $('newTestTitle').value = '';
     $('newTestRaw').value = '';
-    $('liveValidationMsg').className = 'status-msg';
     $('addDiagPanel').innerHTML = '';
     $('addSearchResults').innerHTML = '';
     $('addSearchInput').value = '';
