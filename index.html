@@ -208,7 +208,6 @@
   @keyframes spin { 100% { transform: rotate(360deg); } }
   .loading-text { color: var(--white); font-weight: 600; font-size: 14px; }
 
-  /* ===== diagnostics + search ===== */
   .diag-panel, .search-panel {
     background: var(--bg);
     border: 1px solid var(--border);
@@ -363,7 +362,7 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
         Импорт из файла
       </button>
-      <input type="file" id="importFileInput" accept=".txt,.text,text/plain" class="hidden">
+      <input type="file" id="importFileInput" accept=".txt,.text,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
     </div>
     <textarea id="newTestRaw" placeholder="Иммунитет — это&#10;− способ питания клеток&#10;+ способность организма защищаться...&#10;&#10;Следующий вопрос...&#10;− вариант 1&#10;+ вариант 2"></textarea>
     <div class="status-msg" id="liveValidationMsg" style="margin-top:-8px; margin-bottom:12px;"></div>
@@ -381,7 +380,7 @@
 
     <div class="diag-panel" id="addDiagPanel"></div>
 
-    <div class="hint">Вопросы разделяются пустой строкой. Правильный ответ начинается с <b>+</b>, неправильные с <b>−</b> или <b>-</b>.</div>
+    <div class="hint">Поддерживаются файлы <b>TXT</b> и <b>DOCX</b> (из DOCX берётся только текст). Вопросы разделяются пустой строкой. Правильный ответ начинается с <b>+</b>, неправильные с <b>−</b> или <b>-</b>.</div>
 
     <div class="row">
       <button class="btn btn-accent" id="addTestBtn">Сохранить в GitHub</button>
@@ -828,7 +827,7 @@ function renderSearchResults(resultsEl, textareaEl, cleaned, query) {
 }
 
 /* ============================================================
-   File import
+   File import: TXT + DOCX
    ============================================================ */
 
 function decodeFileBuffer(buffer) {
@@ -843,37 +842,160 @@ function decodeFileBuffer(buffer) {
   }
 }
 
-function handleFileImport(file, textareaEl, titleInputEl, diagPanelEl, searchResultsEl, msgEl) {
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const buffer = reader.result;
-      const text = decodeFileBuffer(buffer);
-      const cleaned = cleanRaw(text);
+async function inflateRaw(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Браузер не поддерживает чтение DOCX. Обнови браузер или сохрани файл как TXT.');
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
 
-      if (!cleaned.trim()) {
-        if (msgEl) showMsg(msgEl, 'Файл пуст или не удалось распознать текст', false);
-        return;
-      }
+function readU16(view, offset) {
+  return view.getUint16(offset, true);
+}
+function readU32(view, offset) {
+  return view.getUint32(offset, true);
+}
 
-      if (textareaEl) {
-        textareaEl.value = cleaned;
-        textareaEl.dispatchEvent(new Event('input'));
-      }
-      if (diagPanelEl) renderDiagPanel(diagPanelEl, textareaEl, cleaned);
-      if (searchResultsEl) searchResultsEl.innerHTML = '';
+async function unzipGetFile(buffer, wantedName) {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
 
-      const qCount = parseRawSmart(cleaned).length;
-      if (msgEl) showMsg(msgEl, 'Импортировано вопросов: ' + qCount, true);
-    } catch (e) {
-      if (msgEl) showMsg(msgEl, 'Ошибка чтения файла: ' + e.message, false);
+  let eocd = -1;
+  const minPos = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minPos; i--) {
+    if (readU32(view, i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd === -1) throw new Error('Файл не является корректным DOCX (ZIP)');
+
+  const cdOffset = readU32(view, eocd + 16);
+  const cdCount = readU16(view, eocd + 10);
+
+  let p = cdOffset;
+  let found = null;
+  for (let i = 0; i < cdCount; i++) {
+    if (readU32(view, p) !== 0x02014b50) break;
+    const method = readU16(view, p + 10);
+    const compSize = readU32(view, p + 20);
+    const nameLen = readU16(view, p + 28);
+    const extraLen = readU16(view, p + 30);
+    const commentLen = readU16(view, p + 32);
+    const localOffset = readU32(view, p + 42);
+    const nameBytes = bytes.subarray(p + 46, p + 46 + nameLen);
+    const name = new TextDecoder('utf-8').decode(nameBytes);
+    if (name === wantedName) {
+      found = { method, compSize, localOffset };
+      break;
     }
-  };
-  reader.onerror = () => {
-    if (msgEl) showMsg(msgEl, 'Не удалось прочитать файл', false);
-  };
-  reader.readAsArrayBuffer(file);
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  if (!found) throw new Error('В DOCX не найден ' + wantedName);
+
+  const lh = found.localOffset;
+  if (readU32(view, lh) !== 0x04034b50) throw new Error('Повреждённый DOCX (local header)');
+  const lhNameLen = readU16(view, lh + 26);
+  const lhExtraLen = readU16(view, lh + 28);
+  const dataStart = lh + 30 + lhNameLen + lhExtraLen;
+  const dataEnd = dataStart + found.compSize;
+  const compData = bytes.subarray(dataStart, dataEnd);
+
+  if (found.method === 0) return compData;
+  if (found.method === 8) return await inflateRaw(compData);
+  throw new Error('Неподдерживаемый метод сжатия в DOCX: ' + found.method);
+}
+
+function decodeXmlEntities(s) {
+  return String(s)
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&amp;/g, '&');
+}
+
+function xmlToPlainText(xml) {
+  const paraRegex = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g;
+  let m;
+  const paras = [];
+  while ((m = paraRegex.exec(xml)) !== null) {
+    const inner = m[1];
+    let text = '';
+    const tRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
+    let tm;
+    while ((tm = tRegex.exec(inner)) !== null) {
+      text += decodeXmlEntities(tm[1]);
+    }
+    text = text.replace(/<w:tab\b[^>]*\/>/g, '\t');
+    text = text.replace(/<w:br\b[^>]*\/>/g, '\n');
+    paras.push(text);
+  }
+  return paras.join('\n');
+}
+
+async function extractTextFromDocx(buffer) {
+  const docXmlBytes = await unzipGetFile(buffer, 'word/document.xml');
+  const xml = new TextDecoder('utf-8').decode(docXmlBytes);
+  const text = xmlToPlainText(xml);
+  if (!text.trim()) throw new Error('В DOCX не найден текст');
+  return text;
+}
+
+function getFileExt(name) {
+  const i = String(name || '').lastIndexOf('.');
+  return i === -1 ? '' : String(name).slice(i + 1).toLowerCase();
+}
+
+async function extractTextFromFile(file) {
+  const ext = getFileExt(file.name);
+  const type = (file.type || '').toLowerCase();
+
+  const isTxt = ext === 'txt' || ext === 'text' || type === 'text/plain';
+  const isDocx = ext === 'docx' || type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+  if (isTxt) {
+    const buffer = await file.arrayBuffer();
+    return decodeFileBuffer(buffer);
+  }
+  if (isDocx) {
+    const buffer = await file.arrayBuffer();
+    return await extractTextFromDocx(buffer);
+  }
+  if (ext === 'doc') {
+    throw new Error('Старый формат .doc не поддерживается. Сохрани файл как .docx или .txt.');
+  }
+  if (ext === 'pdf') {
+    throw new Error('PDF не поддерживается. Сохрани файл как .docx или .txt.');
+  }
+  throw new Error('Поддерживаются только TXT и DOCX. Получен: ' + (ext ? '.' + ext : 'неизвестный формат'));
+}
+
+async function handleFileImport(file, textareaEl, titleInputEl, diagPanelEl, searchResultsEl, msgEl) {
+  if (!file) return;
+  try {
+    const text = await extractTextFromFile(file);
+    const cleaned = cleanRaw(text);
+
+    if (!cleaned.trim()) {
+      if (msgEl) showMsg(msgEl, 'Файл пуст или не удалось распознать текст', false);
+      return;
+    }
+
+    if (textareaEl) {
+      textareaEl.value = cleaned;
+      textareaEl.dispatchEvent(new Event('input'));
+    }
+    if (diagPanelEl) renderDiagPanel(diagPanelEl, textareaEl, cleaned);
+    if (searchResultsEl) searchResultsEl.innerHTML = '';
+
+    const qCount = parseRawSmart(cleaned).length;
+    if (msgEl) showMsg(msgEl, 'Импортировано вопросов: ' + qCount, true);
+  } catch (e) {
+    if (msgEl) showMsg(msgEl, e.message || String(e), false);
+  }
 }
 
 /* ============================================================
@@ -1255,7 +1377,7 @@ function editTest(ui, fi, ci, si, ti) {
           ${ICONS.upload}
           Импорт из файла
         </button>
-        <input type="file" id="editImportFileInput" accept=".txt,.text,text/plain" class="hidden">
+        <input type="file" id="editImportFileInput" accept=".txt,.text,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
       </div>
       <textarea id="editTestRaw" style="min-height:250px;">${esc(initialRaw)}</textarea>
       <div class="search-panel" id="editSearchPanel">
@@ -1329,22 +1451,18 @@ function editTest(ui, fi, ci, si, ti) {
 
     if (importBtn && importInput) {
       importBtn.addEventListener('click', () => importInput.click());
-      importInput.addEventListener('change', () => {
+      importInput.addEventListener('change', async () => {
         const f = importInput.files && importInput.files[0];
         if (!f) return;
-        const fr = new FileReader();
-        fr.onload = () => {
-          try {
-            const text = decodeFileBuffer(fr.result);
-            const cleaned = cleanRaw(text);
-            ta.value = cleaned;
-            ta.dispatchEvent(new Event('input'));
-            importInput.value = '';
-          } catch (e) {
-            uiAlert('Ошибка', 'Не удалось прочитать файл: ' + e.message);
-          }
-        };
-        fr.readAsArrayBuffer(f);
+        try {
+          const text = await extractTextFromFile(f);
+          const cleaned = cleanRaw(text);
+          ta.value = cleaned;
+          ta.dispatchEvent(new Event('input'));
+          importInput.value = '';
+        } catch (e) {
+          uiAlert('Ошибка', 'Не удалось прочитать файл: ' + (e.message || String(e)));
+        }
       });
     }
   }, 0);
