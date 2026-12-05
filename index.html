@@ -220,17 +220,33 @@
     line-height: 1.5;
   }
   .diag-panel:empty, .search-panel:empty { display: none; }
+
+  /* Компактная прокручиваемая панель диагностики */
+  .diag-panel {
+    max-height: 320px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .diag-panel::-webkit-scrollbar { width: 6px; }
+  .diag-panel::-webkit-scrollbar-track { background: transparent; }
+  .diag-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .diag-panel::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
   .diag-head, .search-head {
     display: flex; align-items: center; gap: 8px;
     font-weight: 700; font-size: 12px; text-transform: uppercase;
     letter-spacing: 0.04em; color: var(--muted); margin-bottom: 8px;
+    position: sticky; top: -10px; background: var(--bg); padding: 4px 0; z-index: 1;
   }
   .diag-head svg, .search-head svg { color: var(--accent); flex-shrink: 0; }
-  .diag-group { margin-bottom: 8px; }
+
+  .diag-group { margin-bottom: 10px; }
   .diag-group:last-child { margin-bottom: 0; }
-  .diag-group-title { font-weight: 600; color: var(--text); margin-bottom: 4px; font-size: 12px; }
+  .diag-group-title { font-weight: 600; color: var(--text); margin-bottom: 6px; font-size: 12px; }
   .diag-group-title.warn { color: var(--star); }
   .diag-group-title.bad { color: var(--bad); }
+
   .diag-item {
     display: block;
     width: 100%;
@@ -246,10 +262,13 @@
     font-family: inherit;
     white-space: normal;
     word-break: break-word;
+    line-height: 1.35;
   }
   .diag-item:hover { border-color: var(--accent); }
   .diag-item b { color: var(--accent); margin-right: 6px; }
+
   .diag-empty { color: var(--good); font-size: 12px; font-weight: 600; }
+
   .search-input-wrap {
     display: flex; gap: 8px; margin-bottom: 8px;
   }
@@ -713,11 +732,15 @@ function diagnoseRaw(cleaned) {
     const optCount = qn.opts.length;
     const plusCount = qn.correctCount;
     const minusCount = optCount - plusCount;
+
     if (optCount === 0) { noOpts.push(idx); return; }
-    if (optCount < 2) fewOpts.push(idx);
+
+    // «Нет правильного ответа (+)» — только если + нет вовсе
     if (plusCount === 0) noPlus.push(idx);
+
     if (minusCount === 0) noMinus.push(idx);
     if (plusCount > 1) multiPlus.push(idx);
+    if (optCount < 2) fewOpts.push(idx);
   });
 
   return { questions, noPlus, noMinus, multiPlus, fewOpts, noOpts };
@@ -750,7 +773,7 @@ function renderDiagPanel(panelEl, textareaEl, cleaned) {
     arr.forEach(idx => {
       const qn = d.questions[idx];
       const short = qn.q.length > 80 ? qn.q.slice(0, 80) + '...' : qn.q;
-      parts.push('<button type="button" class="diag-item" data-jump="' + idx + '"><b>#' + (idx + 1) + '</b>' + esc(short) + '</button>');
+      parts.push('<button type="button" class="diag-item" data-jump="' + idx + '"><b>#' + (idx + 1) + '</b> ' + esc(short) + '</button>');
     });
     parts.push('</div>');
   }
