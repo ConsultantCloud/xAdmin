@@ -113,9 +113,11 @@
     color: var(--accent);
     font-weight: 600;
     text-decoration: none;
+    display: inline-flex;
+    align-items: center;
   }
   .breadcrumbs span.crumb:hover { color: #7ab8ff; }
-  .breadcrumbs span.sep { color: var(--border); }
+  .breadcrumbs span.sep { color: var(--border); display: inline-flex; align-items: center; }
 
   .nav-row {
     background: var(--panel2);
@@ -221,7 +223,6 @@
   }
   .diag-panel:empty, .search-panel:empty { display: none; }
 
-  /* Компактная прокручиваемая панель диагностики */
   .diag-panel {
     max-height: 320px;
     overflow-y: auto;
@@ -440,7 +441,7 @@
 <script>
 
 const STORAGE_KEY = 'gh_test_admin_cfg_v6';
-const MAX_CORRECT = 2; // максимум правильных ответов на вопрос
+const MAX_CORRECT = 2; // используется только для информирования, не блокирует сохранение
 let cfg = { token: '', repo: '' };
 let DATA = { siteTitle: 'Тесты', universities: [] };
 let currentPath = { ui: null, fi: null, ci: null, si: null };
@@ -468,19 +469,22 @@ const ICONS = {
   warn: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>',
   search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>',
   upload: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>',
-  logout: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>'
+  logout: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>',
+  chevron: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin:0 2px;"><polyline points="9 18 15 12 9 6"></polyline></svg>'
 };
 
 function showMsg(el, text, ok) {
   if (!el) return;
   el.innerHTML = (ok ? ICONS.ok : ICONS.err) + '<span>' + esc(text) + '</span>';
   el.className = 'status-msg ' + (ok ? 'ok' : 'err');
-  if (ok) {
-    setTimeout(() => {
-      el.className = 'status-msg';
-      el.innerHTML = '';
-    }, 3500);
-  }
+}
+
+// Информационное сообщение с иконкой и частями (без символа >)
+function showInfoMsg(el, parts) {
+  if (!el) return;
+  const clean = parts.filter(p => p && String(p).length).map(p => esc(String(p)));
+  el.innerHTML = ICONS.ok + '<span>' + clean.join('. ') + '</span>';
+  el.className = 'status-msg ok';
 }
 
 function showLoading(text = 'Сохранение в GitHub...') {
@@ -539,7 +543,6 @@ async function ghPutFile(path, content, sha, message) {
   return res.json();
 }
 
-// ==== Сериализация сохранений (устранение race condition) ====
 let saveChain = Promise.resolve();
 function withSaveLock(fn) {
   const next = saveChain.then(fn, fn);
@@ -773,7 +776,7 @@ function diagnoseRaw(cleaned) {
 }
 
 /* ============================================================
-   Diagnostics panel rendering
+   Diagnostics panel
    ============================================================ */
 
 function renderDiagPanel(panelEl, textareaEl, cleaned) {
@@ -805,7 +808,7 @@ function renderDiagPanel(panelEl, textareaEl, cleaned) {
   }
 
   group('Нет правильного ответа (+)', 'bad', d.noPlus);
-  group('Больше ' + MAX_CORRECT + ' правильных (+)', 'bad', d.tooManyPlus);
+  group('Много правильных (+)', 'warn', d.tooManyPlus);
   group('Нет неправильного ответа (−)', 'warn', d.noMinus);
   group('Меньше 2 вариантов', 'warn', d.fewOpts);
   group('Нет вариантов', 'bad', d.noOpts);
@@ -927,7 +930,7 @@ function handleFileImport(file, textareaEl, diagPanelEl, searchResultsEl, msgEl)
 }
 
 /* ============================================================
-   Modal — стек, чтобы вложенные модалки не ломали резолвы
+   Modal — стек
    ============================================================ */
 
 const modalStack = [];
@@ -1129,10 +1132,10 @@ function renderTree() {
   const s = c && currentPath.si !== null && c.subjects ? c.subjects[currentPath.si] : null;
 
   crumbsHTML += `<span class="crumb" data-nav="root">Главная</span>`;
-  if (u) crumbsHTML += ` <span class="sep">></span> <span class="crumb" data-nav="uni">${esc(u.name)}</span>`;
-  if (f) crumbsHTML += ` <span class="sep">></span> <span class="crumb" data-nav="fac">${esc(f.name)}</span>`;
-  if (c) crumbsHTML += ` <span class="sep">></span> <span class="crumb" data-nav="course">${esc(c.name)}</span>`;
-  if (s) crumbsHTML += ` <span class="sep">></span> <span class="crumb" data-nav="subj">${esc(s.name)}</span>`;
+  if (u) crumbsHTML += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="uni">${esc(u.name)}</span>`;
+  if (f) crumbsHTML += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="fac">${esc(f.name)}</span>`;
+  if (c) crumbsHTML += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="course">${esc(c.name)}</span>`;
+  if (s) crumbsHTML += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="subj">${esc(s.name)}</span>`;
 
   let contentHTML = '';
 
@@ -1382,10 +1385,6 @@ function editTest(ui, fi, ci, si, ti) {
           if (!newTitle || !newRaw) { await uiAlert('Ошибка', 'Заполните все поля'); return false; }
           const qs = parseRawSmart(newRaw);
           if (!qs.length) { await uiAlert('Ошибка', 'Не найдено вопросов'); return false; }
-          const noCorrect = qs.filter(q => q.correct === -1).length;
-          if (noCorrect > 0) { await uiAlert('Ошибка', 'Есть вопросы без правильного ответа (+)'); return false; }
-          const tooMany = qs.filter(q => q.correctCount > MAX_CORRECT).length;
-          if (tooMany > 0) { await uiAlert('Ошибка', `Есть вопросы с более чем ${MAX_CORRECT} правильными ответами (+): ${tooMany}.`); return false; }
 
           try {
             test.title = newTitle;
@@ -1421,16 +1420,14 @@ function editTest(ui, fi, ci, si, ti) {
       const qs = parseRawSmart(cleaned);
       const noCorrect = qs.filter(q => q.correct === -1).length;
       const tooMany = qs.filter(q => q.correctCount > MAX_CORRECT).length;
-      if (noCorrect > 0 || tooMany > 0) {
-        const parts = [];
-        if (noCorrect) parts.push('без ответа: ' + noCorrect);
-        if (tooMany) parts.push('с >' + MAX_CORRECT + ' +: ' + tooMany);
-        liveMsg.innerHTML = ICONS.err + `<span>Вопросов: ${qs.length}. ${parts.join('; ')}</span>`;
-        liveMsg.className = 'status-msg err';
-      } else if (qs.length > 0) {
-        liveMsg.innerHTML = ICONS.ok + `<span>Вопросов: ${qs.length}. Всё ок.</span>`;
-        liveMsg.className = 'status-msg ok';
-      }
+      const two = qs.filter(q => q.correctCount === 2).length;
+
+      const parts = [`Найдено: ${qs.length}`, `два правильных: ${two}`];
+      if (noCorrect) parts.push(`без ответа: ${noCorrect}`);
+      if (tooMany) parts.push(`много +: ${tooMany}`);
+
+      liveMsg.innerHTML = ICONS.ok + '<span>' + parts.map(esc).join('. ') + '</span>';
+      liveMsg.className = 'status-msg ok';
     }
 
     if (ta) {
@@ -1723,14 +1720,12 @@ $('previewBtn').onclick = () => {
     const noCorrect = qs.filter(q => q.correct === -1).length;
     const tooMany = qs.filter(q => q.correctCount > MAX_CORRECT).length;
     const two = qs.filter(q => q.correctCount === 2).length;
-    if (noCorrect > 0 || tooMany > 0) {
-      const parts = [];
-      if (noCorrect) parts.push('без правильного ответа: ' + noCorrect);
-      if (tooMany) parts.push('с >' + MAX_CORRECT + ' +: ' + tooMany);
-      showMsg(msg, `Вопросов: ${qs.length}. ${parts.join('; ')}`, false);
-    } else {
-      showMsg(msg, `Вопросов: ${qs.length}. Два правильных: ${two}. Все ок.`, true);
-    }
+
+    const parts = [`Вопросов: ${qs.length}`, `два правильных: ${two}`];
+    if (noCorrect) parts.push(`без ответа: ${noCorrect}`);
+    if (tooMany) parts.push(`много +: ${tooMany}`);
+
+    showInfoMsg(msg, parts);
   } catch(e) {
     showMsg(msg, e.message, false);
   }
@@ -1750,16 +1745,14 @@ $('newTestRaw').oninput = () => {
   const noCorrect = qs.filter(q => q.correct === -1).length;
   const tooMany = qs.filter(q => q.correctCount > MAX_CORRECT).length;
   const two = qs.filter(q => q.correctCount === 2).length;
-  if (noCorrect > 0 || tooMany > 0) {
-    const parts = [];
-    if (noCorrect) parts.push('без ответа: ' + noCorrect);
-    if (tooMany) parts.push('с >' + MAX_CORRECT + ' +: ' + tooMany);
-    msg.innerHTML = ICONS.err + `<span>Найдено вопросов: ${qs.length}. ${parts.join('; ')}</span>`;
-    msg.className = 'status-msg err';
-  } else if (qs.length > 0) {
-    msg.innerHTML = ICONS.ok + `<span>Найдено вопросов: ${qs.length}. Два правильных: ${two}. Всё ок.</span>`;
-    msg.className = 'status-msg ok';
-  }
+
+  const parts = [`Найдено: ${qs.length}`, `два правильных: ${two}`];
+  if (noCorrect) parts.push(`без ответа: ${noCorrect}`);
+  if (tooMany) parts.push(`много +: ${tooMany}`);
+
+  msg.innerHTML = ICONS.ok + '<span>' + parts.map(esc).join('. ') + '</span>';
+  msg.className = 'status-msg ok';
+
   renderDiagPanel($('addDiagPanel'), $('newTestRaw'), cleaned);
   if ($('addSearchInput').value.trim()) {
     renderSearchResults($('addSearchResults'), $('newTestRaw'), cleaned, $('addSearchInput').value);
@@ -1803,10 +1796,6 @@ $('addTestBtn').onclick = async () => {
   const cleaned = cleanRaw(rawText);
   const qs = parseRawSmart(cleaned);
   if (!qs.length) return showMsg(msg, 'Не удалось распознать ни одного вопроса', false);
-  const noCorrect = qs.filter(q => q.correct === -1).length;
-  if (noCorrect > 0) return showMsg(msg, 'Ошибка: есть вопросы без правильного ответа (+)', false);
-  const tooMany = qs.filter(q => q.correctCount > MAX_CORRECT).length;
-  if (tooMany > 0) return showMsg(msg, `Ошибка: есть вопросы с более чем ${MAX_CORRECT} правильными ответами (+): ${tooMany}`, false);
 
   if (!subj.tests) subj.tests = [];
   if (subj.tests.some(t => t.title.toLowerCase() === title.toLowerCase())) return showMsg(msg, 'Зачёт с таким названием уже есть', false);
