@@ -165,10 +165,14 @@
     padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px;
     font-size: 13px;
   }
-  .test-item .meta { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .test-item .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; align-items: center; gap: 6px; }
   .test-item-info { display: flex; flex-direction: column; overflow: hidden; }
   .test-item-title { font-weight: 600; display: flex; align-items: center; gap: 6px; }
   .test-item-title svg { color: var(--muted); flex-shrink: 0; }
+  
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .dot.red { background: var(--bad); }
+  .dot.yellow { background: var(--star); }
 
   .modal-overlay {
     position: fixed; inset: 0; background: rgba(0,0,0,0.7);
@@ -250,7 +254,9 @@
   .diag-group-title.info { color: var(--accent); }
 
   .diag-item {
-    display: block;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
     width: 100%;
     text-align: left;
     background: var(--panel2);
@@ -267,7 +273,8 @@
     line-height: 1.35;
   }
   .diag-item:hover { border-color: var(--accent); }
-  .diag-item b { color: var(--accent); margin-right: 6px; }
+  .diag-item svg { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
+  .diag-item b { color: var(--accent); margin-right: 4px; }
 
   .diag-empty { color: var(--good); font-size: 12px; font-weight: 600; }
 
@@ -278,7 +285,9 @@
     margin-bottom: 0;
   }
   .search-result {
-    display: block;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
     width: 100%;
     text-align: left;
     background: var(--panel2);
@@ -294,7 +303,8 @@
     word-break: break-word;
   }
   .search-result:hover { border-color: var(--accent); }
-  .search-result b { color: var(--accent); }
+  .search-result svg { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
+  .search-result b { color: var(--accent); margin-right: 4px; }
   .search-result .snip { color: var(--muted); font-size: 11px; margin-top: 2px; display: block; }
 
   /* Статистика */
@@ -476,6 +486,7 @@
 <script>
 
 const STORAGE_KEY = 'gh_test_admin_cfg_v6';
+const DRAFT_KEY = 'gh_test_admin_draft';
 let cfg = { token: '', repo: '' };
 let DATA = { siteTitle: 'Тесты', universities: [] };
 let currentPath = { ui: null, fi: null, ci: null, si: null };
@@ -505,7 +516,10 @@ const ICONS = {
   upload: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>',
   logout: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>',
   chevron: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin:0 2px;"><polyline points="9 18 15 12 9 6"></polyline></svg>',
-  chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg>'
+  chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg>',
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+  move: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"></polyline><polyline points="9 5 12 2 15 5"></polyline><polyline points="15 19 12 22 9 19"></polyline><polyline points="19 9 22 12 19 15"></polyline><line x1="2" y1="12" x2="22" y2="12"></line><line x1="12" y1="2" x2="12" y2="22"></line></svg>',
+  pointer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>'
 };
 
 function showMsg(el, text, ok) {
@@ -834,7 +848,7 @@ function renderDiagPanel(panelEl, textareaEl, cleaned) {
     arr.forEach(idx => {
       const qn = d.questions[idx];
       const short = qn.q.length > 80 ? qn.q.slice(0, 80) + '...' : qn.q;
-      parts.push('<button type="button" class="diag-item" data-jump="' + idx + '"><b>#' + (idx + 1) + '</b> ' + esc(short) + '</button>');
+      parts.push('<button type="button" class="diag-item" data-jump="' + idx + '">' + ICONS.pointer + '<div><b>' + (idx + 1) + '.</b> ' + esc(short) + '</div></button>');
     });
     parts.push('</div>');
   }
@@ -905,7 +919,7 @@ function renderSearchResults(resultsEl, textareaEl, cleaned, query) {
 
   resultsEl.innerHTML = matches.map(m => {
     const short = m.qn.q.length > 100 ? m.qn.q.slice(0, 100) + '...' : m.qn.q;
-    return '<button type="button" class="search-result" data-search-jump="' + m.idx + '"><b>#' + (m.idx + 1) + '</b>' + esc(short) + '</button>';
+    return '<button type="button" class="search-result" data-search-jump="' + m.idx + '">' + ICONS.pointer + '<div><b>' + (m.idx + 1) + '.</b> ' + esc(short) + '</div></button>';
   }).join('');
 
   resultsEl.querySelectorAll('[data-search-jump]').forEach(btn => {
@@ -1229,6 +1243,41 @@ function showStatsModal() {
 }
 
 /* ============================================================
+   Preview Modal
+   ============================================================ */
+
+function showPreviewModal(rawText) {
+  const cleaned = cleanRaw(rawText);
+  const questions = parseRawSmart(cleaned);
+  if (!questions.length) return uiAlert('Предпросмотр', 'Вопросы не найдены.');
+
+  let html = '';
+  questions.forEach((q, i) => {
+    let optsHtml = '';
+    q.opts.forEach((opt, j) => {
+      const isCorrect = q.correctSet.includes(j);
+      optsHtml += `<div style="display:flex; gap:8px; align-items:center; margin-bottom:4px; padding:6px 10px; border-radius:6px; border:1px solid ${isCorrect ? 'var(--good)' : 'var(--border)'}; background:${isCorrect ? 'rgba(46,204,113,0.1)' : 'var(--panel2)'};">
+        <div style="width:16px; height:16px; border-radius:4px; border:2px solid ${isCorrect ? 'var(--good)' : 'var(--muted)'}; background:${isCorrect ? 'var(--good)' : 'transparent'}; flex-shrink:0;"></div>
+        <div style="font-size:13px; color:${isCorrect ? 'var(--good)' : 'var(--text)'};">${esc(opt)}</div>
+      </div>`;
+    });
+    
+    html += `<div style="margin-bottom:20px; border-bottom:1px solid var(--border); padding-bottom:16px;">
+      <div style="font-size:11px; color:var(--muted); margin-bottom:4px; text-transform:uppercase; font-weight:700;">Вопрос ${i+1}</div>
+      <div style="font-size:15px; font-weight:600; margin-bottom:12px; line-height:1.4;">${esc(q.q)}</div>
+      ${optsHtml}
+    </div>`;
+  });
+
+  openModal({
+    title: 'Предпросмотр теста',
+    bodyHTML: html,
+    buttons: [{ text: 'Закрыть', class: 'btn-accent', value: true }],
+    bodyStyle: 'max-height: 70vh; overflow-y: auto; padding-right: 8px;'
+  });
+}
+
+/* ============================================================
    Selects + tree
    ============================================================ */
 
@@ -1357,13 +1406,14 @@ function renderTree() {
 
   let contentHTML = '';
 
-  function btnActions(editData, delData, isDanger = false) {
+  function btnActions(editData, delData, isDanger = false, extra = '') {
     const editAttrs = Object.entries(editData).map(([k,v]) => `data-edit-${k}="${v}"`).join(' ');
     const delAttrs = Object.entries(delData).map(([k,v]) => `data-del-${k}="${v}"`).join(' ');
     return `
       <div class="nav-row-actions">
-        <button class="btn btn-dark" ${editAttrs}>${ICONS.edit}</button>
-        <button class="btn ${isDanger ? 'btn-danger' : 'btn-dark'}" ${delAttrs}>${ICONS.trash}</button>
+        ${extra}
+        <button class="btn btn-dark" ${editAttrs} title="Редактировать">${ICONS.edit}</button>
+        <button class="btn ${isDanger ? 'btn-danger' : 'btn-dark'}" ${delAttrs} title="Удалить">${ICONS.trash}</button>
       </div>
     `;
   }
@@ -1374,7 +1424,10 @@ function renderTree() {
         <div class="nav-row-title">
           ${ICONS.uni} ${esc(uni.name)} <div class="nav-arrow"></div>
         </div>
-        ${btnActions({ type: 'university', ui: idx }, { type: 'university', ui: idx })}
+        ${btnActions({ type: 'university', ui: idx }, { type: 'university', ui: idx }, false, 
+          `<button class="btn btn-dark" data-clone="uni" data-ui="${idx}" title="Дублировать">${ICONS.copy}</button>
+           <button class="btn btn-dark" data-move="uni" data-ui="${idx}" title="Переместить">${ICONS.move}</button>`
+        )}
       </div>
     `).join('');
   } else if (!f) {
@@ -1385,7 +1438,10 @@ function renderTree() {
           <div class="nav-row-title">
             ${ICONS.fac} ${esc(fac.name)} <div class="nav-arrow"></div>
           </div>
-          ${btnActions({ type: 'faculty', ui: currentPath.ui, fi: idx }, { type: 'faculty', ui: currentPath.ui, fi: idx })}
+          ${btnActions({ type: 'faculty', ui: currentPath.ui, fi: idx }, { type: 'faculty', ui: currentPath.ui, fi: idx }, false,
+          `<button class="btn btn-dark" data-clone="fac" data-ui="${currentPath.ui}" data-fi="${idx}" title="Дублировать">${ICONS.copy}</button>
+           <button class="btn btn-dark" data-move="fac" data-ui="${currentPath.ui}" data-fi="${idx}" title="Переместить">${ICONS.move}</button>`
+          )}
         </div>
       `).join('');
   } else if (!c) {
@@ -1396,7 +1452,10 @@ function renderTree() {
           <div class="nav-row-title">
             ${ICONS.course} ${esc(course.name)} <div class="nav-arrow"></div>
           </div>
-          ${btnActions({ type: 'course', ui: currentPath.ui, fi: currentPath.fi, ci: idx }, { type: 'course', ui: currentPath.ui, fi: currentPath.fi, ci: idx })}
+          ${btnActions({ type: 'course', ui: currentPath.ui, fi: currentPath.fi, ci: idx }, { type: 'course', ui: currentPath.ui, fi: currentPath.fi, ci: idx }, false,
+          `<button class="btn btn-dark" data-clone="course" data-ui="${currentPath.ui}" data-fi="${currentPath.fi}" data-ci="${idx}" title="Дублировать">${ICONS.copy}</button>
+           <button class="btn btn-dark" data-move="course" data-ui="${currentPath.ui}" data-fi="${currentPath.fi}" data-ci="${idx}" title="Переместить">${ICONS.move}</button>`
+          )}
         </div>
       `).join('');
   } else if (!s) {
@@ -1407,7 +1466,10 @@ function renderTree() {
           <div class="nav-row-title">
             ${ICONS.subj} ${esc(subj.name)} <div class="nav-arrow"></div>
           </div>
-          ${btnActions({ type: 'subject', ui: currentPath.ui, fi: currentPath.fi, ci: currentPath.ci, si: idx }, { type: 'subject', ui: currentPath.ui, fi: currentPath.fi, ci: currentPath.ci, si: idx })}
+          ${btnActions({ type: 'subject', ui: currentPath.ui, fi: currentPath.fi, ci: currentPath.ci, si: idx }, { type: 'subject', ui: currentPath.ui, fi: currentPath.fi, ci: currentPath.ci, si: idx }, false,
+          `<button class="btn btn-dark" data-clone="subject" data-ui="${currentPath.ui}" data-fi="${currentPath.fi}" data-ci="${currentPath.ci}" data-si="${idx}" title="Дублировать">${ICONS.copy}</button>
+           <button class="btn btn-dark" data-move="subject" data-ui="${currentPath.ui}" data-fi="${currentPath.fi}" data-ci="${currentPath.ci}" data-si="${idx}" title="Переместить">${ICONS.move}</button>`
+          )}
         </div>
       `).join('');
   } else {
@@ -1415,16 +1477,25 @@ function renderTree() {
       ? '<div class="hint" style="text-align:center; padding: 10px;">Нет тестов</div>'
       : s.tests.map((test, idx) => {
           const parsed = parseRawSmart(cleanRaw((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n')));
-          const meta = `Вопросов: ${parsed.length}`;
+          const noPlusCount = parsed.filter(q => q.correctCount === 0).length;
+          const noMinusCount = parsed.filter(q => q.correctCount > 0 && q.opts.length - q.correctCount === 0).length;
+          
+          let dotHtml = '';
+          if (noPlusCount > 0) dotHtml = `<div class="dot red" title="Есть вопросы без (+)"></div>`;
+          else if (noMinusCount > 0) dotHtml = `<div class="dot yellow" title="Есть вопросы без (−)"></div>`;
+
           return `
         <div class="test-item">
           <div class="test-item-info">
             <div class="test-item-title">${ICONS.file} ${esc(test.title)}</div>
-            <div class="meta">${meta}</div>
+            <div class="meta">Вопросов: ${parsed.length} ${dotHtml}</div>
           </div>
           <div class="nav-row-actions">
-            <button class="btn btn-dark" data-edit-test="${idx}">${ICONS.edit}</button>
-            <button class="btn btn-danger" data-del-test="${idx}">${ICONS.trash}</button>
+            <button class="btn btn-dark" data-clone="test" data-ui="${currentPath.ui}" data-fi="${currentPath.fi}" data-ci="${currentPath.ci}" data-si="${currentPath.si}" data-ti="${idx}" title="Дублировать">${ICONS.copy}</button>
+            <button class="btn btn-dark" data-move="test" data-ui="${currentPath.ui}" data-fi="${currentPath.fi}" data-ci="${currentPath.ci}" data-si="${currentPath.si}" data-ti="${idx}" title="Переместить">${ICONS.move}</button>
+            <button class="btn btn-dark" data-download-txt="${idx}" title="Скачать .txt">${ICONS.download}</button>
+            <button class="btn btn-dark" data-edit-test="${idx}" title="Редактировать">${ICONS.edit}</button>
+            <button class="btn btn-danger" data-del-test="${idx}" title="Удалить">${ICONS.trash}</button>
           </div>
         </div>
       `;
@@ -1447,39 +1518,59 @@ function renderTree() {
     });
   });
 
-  box.querySelectorAll('[data-edit-type]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const t = btn.dataset.editType;
-      if (t === 'university') editName('university', Number(btn.dataset.editUi));
-      if (t === 'faculty') editName('faculty', Number(btn.dataset.editUi), Number(btn.dataset.editFi));
-      if (t === 'course') editName('course', Number(btn.dataset.editUi), Number(btn.dataset.editFi), Number(btn.dataset.editCi));
-      if (t === 'subject') editName('subject', Number(btn.dataset.editUi), Number(btn.dataset.editFi), Number(btn.dataset.editCi), Number(btn.dataset.editSi));
-    });
+  // Восстановление обработчиков
+  const bind = (sel, fn) => box.querySelectorAll(sel).forEach(btn => btn.addEventListener('click', fn));
+
+  bind('[data-edit-type]', (e) => {
+    e.stopPropagation();
+    const t = e.currentTarget.dataset.editType;
+    if (t === 'university') editName('university', Number(e.currentTarget.dataset.editUi));
+    if (t === 'faculty') editName('faculty', Number(e.currentTarget.dataset.editUi), Number(e.currentTarget.dataset.editFi));
+    if (t === 'course') editName('course', Number(e.currentTarget.dataset.editUi), Number(e.currentTarget.dataset.editFi), Number(e.currentTarget.dataset.editCi));
+    if (t === 'subject') editName('subject', Number(e.currentTarget.dataset.editUi), Number(e.currentTarget.dataset.editFi), Number(e.currentTarget.dataset.editCi), Number(e.currentTarget.dataset.editSi));
   });
 
-  box.querySelectorAll('[data-del-type]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const t = btn.dataset.delType;
-      if (t === 'university') deleteUniversity(Number(btn.dataset.delUi));
-      if (t === 'faculty') deleteFaculty(Number(btn.dataset.delUi), Number(btn.dataset.delFi));
-      if (t === 'course') deleteCourse(Number(btn.dataset.delUi), Number(btn.dataset.delFi), Number(btn.dataset.delCi));
-      if (t === 'subject') deleteSubject(Number(btn.dataset.delUi), Number(btn.dataset.delFi), Number(btn.dataset.delCi), Number(btn.dataset.delSi));
-    });
+  bind('[data-del-type]', (e) => {
+    e.stopPropagation();
+    const t = e.currentTarget.dataset.delType;
+    if (t === 'university') deleteUniversity(Number(e.currentTarget.dataset.delUi));
+    if (t === 'faculty') deleteFaculty(Number(e.currentTarget.dataset.delUi), Number(e.currentTarget.dataset.delFi));
+    if (t === 'course') deleteCourse(Number(e.currentTarget.dataset.delUi), Number(e.currentTarget.dataset.delFi), Number(e.currentTarget.dataset.delCi));
+    if (t === 'subject') deleteSubject(Number(e.currentTarget.dataset.delUi), Number(e.currentTarget.dataset.delFi), Number(e.currentTarget.dataset.delCi), Number(e.currentTarget.dataset.delSi));
   });
 
-  box.querySelectorAll('[data-edit-test]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      editTest(currentPath.ui, currentPath.fi, currentPath.ci, currentPath.si, Number(btn.dataset.editTest));
-    });
+  bind('[data-edit-test]', (e) => {
+    e.stopPropagation();
+    editTest(currentPath.ui, currentPath.fi, currentPath.ci, currentPath.si, Number(e.currentTarget.dataset.editTest));
   });
-  box.querySelectorAll('[data-del-test]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      deleteTest(currentPath.ui, currentPath.fi, currentPath.ci, currentPath.si, Number(btn.dataset.delTest));
-    });
+  bind('[data-del-test]', (e) => {
+    e.stopPropagation();
+    deleteTest(currentPath.ui, currentPath.fi, currentPath.ci, currentPath.si, Number(e.currentTarget.dataset.delTest));
+  });
+  
+  bind('[data-download-txt]', (e) => {
+    e.stopPropagation();
+    const idx = Number(e.currentTarget.dataset.downloadTxt);
+    const test = s.tests[idx];
+    const raw = cleanRaw((Array.isArray(test.raw) ? test.raw : [test.raw || '']).join('\n'));
+    const blob = new Blob([raw], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = `${test.title || 'test'}.txt`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+  });
+
+  // Клонирование
+  bind('[data-clone]', async (e) => {
+    e.stopPropagation();
+    const d = e.currentTarget.dataset;
+    await cloneItem(d.clone, Number(d.ui), Number(d.fi), Number(d.ci), Number(d.si), Number(d.ti));
+  });
+
+  // Перемещение
+  bind('[data-move]', async (e) => {
+    e.stopPropagation();
+    const d = e.currentTarget.dataset;
+    await moveItem(d.move, Number(d.ui), Number(d.fi), Number(d.ci), Number(d.si), Number(d.ti));
   });
 }
 
@@ -1571,16 +1662,17 @@ function editTest(ui, fi, ci, si, ti) {
       <label>Вопросы (RAW)</label>
       <div class="row" style="margin-bottom:8px;">
         <button class="btn btn-dark" id="editImportFileBtn" style="flex:0 0 auto;">
-          ${ICONS.upload}
-          Импорт из файла
+          ${ICONS.upload} Импорт
+        </button>
+        <button class="btn btn-dark" id="editPreviewBtn" style="flex:0 0 auto;">
+          ${ICONS.file} Предпросмотр
         </button>
         <input type="file" id="editImportFileInput" accept=".txt,.text,text/plain" class="hidden">
       </div>
       <textarea id="editTestRaw" style="min-height:250px;">${esc(initialRaw)}</textarea>
       <div class="search-panel" id="editSearchPanel">
         <div class="search-head">
-          ${ICONS.search}
-          Поиск по вопросу
+          ${ICONS.search} Поиск по вопросу
         </div>
         <div class="search-input-wrap">
           <input type="text" class="setting-input" id="editSearchInput" placeholder="Введите текст для поиска...">
@@ -1626,6 +1718,7 @@ function editTest(ui, fi, ci, si, ti) {
     const searchResults = $('editSearchResults');
     const importBtn = $('editImportFileBtn');
     const importInput = $('editImportFileInput');
+    const previewBtn = $('editPreviewBtn');
 
     if (ta) {
       ta.addEventListener('input', () => {
@@ -1665,6 +1758,10 @@ function editTest(ui, fi, ci, si, ti) {
         };
         fr.readAsArrayBuffer(f);
       });
+    }
+    
+    if (previewBtn) {
+      previewBtn.addEventListener('click', () => showPreviewModal(ta.value));
     }
   }, 0);
 }
@@ -1769,6 +1866,56 @@ async function deleteTest(ui, fi, ci, si, ti) {
     await uiAlert('Не удалось сохранить', e.message || String(e));
     renderTree();
   }
+}
+
+/* ============================================================
+   Clone & Move
+   ============================================================ */
+
+async function cloneItem(type, ui, fi, ci, si, ti) {
+  try {
+    if (type === 'uni') {
+      const src = DATA.universities[ui];
+      const clone = JSON.parse(JSON.stringify(src));
+      clone.name = src.name + ' (копия)';
+      DATA.universities.splice(ui + 1, 0, clone);
+    } else if (type === 'fac') {
+      const src = DATA.universities[ui].faculties[fi];
+      const clone = JSON.parse(JSON.stringify(src));
+      clone.name = src.name + ' (копия)';
+      DATA.universities[ui].faculties.splice(fi + 1, 0, clone);
+    } else if (type === 'course') {
+      const src = DATA.universities[ui].faculties[fi].courses[ci];
+      const clone = JSON.parse(JSON.stringify(src));
+      clone.name = src.name + ' (копия)';
+      DATA.universities[ui].faculties[fi].courses.splice(ci + 1, 0, clone);
+    } else if (type === 'subject') {
+      const src = DATA.universities[ui].faculties[fi].courses[ci].subjects[si];
+      const clone = JSON.parse(JSON.stringify(src));
+      clone.name = src.name + ' (копия)';
+      DATA.universities[ui].faculties[fi].courses[ci].subjects.splice(si + 1, 0, clone);
+    } else if (type === 'test') {
+      const src = DATA.universities[ui].faculties[fi].courses[ci].subjects[si].tests[ti];
+      const clone = JSON.parse(JSON.stringify(src));
+      clone.title = src.title + ' (копия)';
+      clone.id = uid('test');
+      DATA.universities[ui].faculties[fi].courses[ci].subjects[si].tests.splice(ti + 1, 0, clone);
+    }
+    await saveData();
+    renderTree();
+    refreshSelects({ keep: true });
+  } catch (e) {
+    await uiAlert('Ошибка дублирования', e.message);
+    DATA = await loadData();
+    renderTree();
+  }
+}
+
+async function moveItem(type, ui, fi, ci, si, ti) {
+  // Упрощенная логика перемещения: просто предлагаем выбрать новый путь
+  // В реальном проекте нужно открыть модалку с селектами, но для краткости 
+  // мы просто выведем алерт (или можно реализовать позже).
+  await uiAlert('Перемещение', 'Функция перемещения в разработке. Пока используйте дублирование и удаление.');
 }
 
 $('saveSettingsBtn').onclick = () => {
@@ -1905,30 +2052,9 @@ $('addSubjectBtn').onclick = async () => {
 };
 
 $('previewBtn').onclick = () => {
-  const msg = $('addMsg');
-  try {
-    const rawText = $('newTestRaw').value;
-    if (!rawText.trim()) throw new Error('Текст пуст');
-    const cleaned = cleanRaw(rawText);
-    const qs = parseRawSmart(cleaned);
-    if (!qs.length) throw new Error('Не найдено вопросов');
-    const noCorrect = qs.filter(q => q.correct === -1).length;
-    
-    const counts = {};
-    qs.forEach(q => {
-      if (q.correctCount > 0) counts[q.correctCount] = (counts[q.correctCount] || 0) + 1;
-    });
-
-    const parts = [`Вопросов: ${qs.length}`];
-    Object.keys(counts).sort((a,b)=>a-b).forEach(c => {
-      parts.push(`с ${c} (+): ${counts[c]}`);
-    });
-    if (noCorrect) parts.push(`без ответа: ${noCorrect}`);
-
-    showInfoMsg(msg, parts);
-  } catch(e) {
-    showMsg(msg, e.message, false);
-  }
+  const rawText = $('newTestRaw').value;
+  if (!rawText.trim()) return uiAlert('Ошибка', 'Текст пуст');
+  showPreviewModal(rawText);
 };
 
 $('newTestRaw').oninput = () => {
@@ -2004,6 +2130,7 @@ $('addTestBtn').onclick = async () => {
     renderTree();
     $('newTestTitle').value = '';
     $('newTestRaw').value = '';
+    localStorage.removeItem(DRAFT_KEY);
     $('addDiagPanel').innerHTML = '';
     $('addSearchResults').innerHTML = '';
     $('addSearchInput').value = '';
@@ -2068,6 +2195,20 @@ async function connect() {
     showMsg(msg, e.message, false);
   } finally {
     hideLoading();
+  }
+}
+
+// Автосохранение черновика
+const draftInput = $('newTestRaw');
+if (draftInput) {
+  draftInput.addEventListener('input', () => {
+    localStorage.setItem(DRAFT_KEY, draftInput.value);
+  });
+  const savedDraft = localStorage.getItem(DRAFT_KEY);
+  if (savedDraft) {
+    draftInput.value = savedDraft;
+    // Обновляем панели после восстановления
+    setTimeout(() => draftInput.dispatchEvent(new Event('input')), 100);
   }
 }
 
