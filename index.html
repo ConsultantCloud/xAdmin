@@ -470,6 +470,10 @@ function parseRawSmart(cleaned) {
   });
   return out;
 }
+
+/* ============================================================
+   DIAGNOSTICS + SEARCH + IMPORT
+   ============================================================ */
 function diagnoseRaw(cleaned) {
   const questions = parseRawSmart(cleaned);
   const noPlus = [], noMinus = [], fewOpts = [], noOpts = []; const byCorrectCount = {};
@@ -484,9 +488,6 @@ function diagnoseRaw(cleaned) {
   return { questions, noPlus, noMinus, fewOpts, noOpts, byCorrectCount };
 }
 
-/* ============================================================
-   DIAGNOSTICS + SEARCH + IMPORT
-   ============================================================ */
 function renderDiagPanel(panelEl, textareaEl, cleaned) {
   if (!panelEl) return;
   if (!cleaned || !cleaned.trim()) { panelEl.innerHTML = ''; return; }
@@ -744,7 +745,7 @@ function buildRawFromQuestions(questions) {
 }
 
 /* ============================================================
-   SHARDING CORE (С ОЧЕРЕДЬЮ, КЭШЕМ И ЗАЩИТОЙ)
+   SHARDING CORE
    ============================================================ */
 let chainLock = Promise.resolve();
 function queueSaveChain() {
@@ -1494,28 +1495,57 @@ async function deleteSubject(ui, fi, ci, si) {
 let isCloning = false;
 async function cloneItem(type, d) {
   if (isCloning) return;
-  let name = '';
-  if (type === 'uni') name = DB.universities[Number(d.ui)].name;
-  else if (type === 'fac') name = DB.universities[Number(d.ui)].faculties[Number(d.fi)].name;
-  else if (type === 'course') name = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].name;
-  else if (type === 'subject') name = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects[Number(d.si)].name;
-  else if (type === 'test') name = (DB.tests[d.tid]?.title) || 'тест';
-
-  const ok = await uiConfirm('Дублирование', `Создать копию «${name}»?`, 'Дублировать', false);
-  if (!ok) return;
-
-  isCloning = true;
-  showLoading('Дублирование...');
   try {
-    if (type === 'uni') { const src = DB.universities[Number(d.ui)]; DB.universities.splice(Number(d.ui)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
-    else if (type === 'fac') { const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)]; DB.universities[Number(d.ui)].faculties.splice(Number(d.fi)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
-    else if (type === 'course') { const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)]; DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses.splice(Number(d.ci)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
-    else if (type === 'subject') { const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects[Number(d.si)]; DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects.splice(Number(d.si)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
-    else if (type === 'test') { const src = await loadTest(d.tid); await saveTest({ ...src, id: uid('test'), title: src.title + ' (копия)' }); }
+    let name = 'элемент';
+    if (type === 'uni') name = DB.universities[Number(d.ui)].name;
+    else if (type === 'fac') name = DB.universities[Number(d.ui)].faculties[Number(d.fi)].name;
+    else if (type === 'course') name = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].name;
+    else if (type === 'subject') name = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects[Number(d.si)].name;
+    else if (type === 'test') name = (DB.tests[d.tid]?.title) || 'тест';
+
+    const ok = await uiConfirm('Дублирование', `Создать копию «${name}»?`, 'Дублировать', false);
+    if (!ok) return;
+
+    isCloning = true;
+    showLoading('Дублирование...');
+
+    if (type === 'uni') { 
+      const src = DB.universities[Number(d.ui)]; 
+      DB.universities.splice(Number(d.ui)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); 
+    } else if (type === 'fac') { 
+      const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)]; 
+      DB.universities[Number(d.ui)].faculties.splice(Number(d.fi)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); 
+    } else if (type === 'course') { 
+      const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)]; 
+      DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses.splice(Number(d.ci)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); 
+    } else if (type === 'subject') { 
+      const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects[Number(d.si)]; 
+      DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects.splice(Number(d.si)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); 
+    } else if (type === 'test') { 
+      const src = await loadTest(d.tid); 
+      const newId = uid('test');
+      await saveTest({ ...src, id: newId, title: src.title + ' (копия)' }); 
+      
+      const subj = DB.universities?.[currentPath.ui]?.faculties?.[currentPath.fi]?.courses?.[currentPath.ci]?.subjects?.[currentPath.si];
+      if (subj) {
+        if (!subj.testIds) subj.testIds = [];
+        subj.testIds.push(newId);
+        console.log('Тест привязан к предмету:', subj.name);
+      } else {
+        console.warn('Не удалось найти текущий предмет для привязки теста');
+      }
+    }
+
     await queueSaveChain();
-    renderTree(); refreshSelects({ keep: true });
-  } catch(e){ await uiAlert('Ошибка', e.message); }
-  finally { isCloning = false; hideLoading(); }
+    renderTree(); 
+    refreshSelects({ keep: true });
+  } catch(e) { 
+    console.error('Ошибка при дублировании:', e);
+    await uiAlert('Ошибка дублирования', e.message); 
+  } finally { 
+    isCloning = false; 
+    hideLoading(); 
+  }
 }
 
 /* ============================================================
