@@ -206,12 +206,7 @@
     <div class="row" style="margin-top:16px;">
       <button class="btn btn-dark" id="reloadBtn">Обновить</button>
       <button class="btn btn-dark" id="downloadJsonBtn">Скачать базу (JSON)</button>
-      <button class="btn btn-accent" id="migrateBtn">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-9 9m0 0a9 9 0 0 1-9-9m9 9v-9m0 0l-3 3m3-3l3 3"></path></svg>
-        Миграция старого формата
-      </button>
     </div>
-    <div class="status-msg" id="migrationMsg"></div>
   </div>
 
 </div>
@@ -296,12 +291,20 @@ async function ghGetFile(repo, path){
 
 async function ghPutFile(repo, path, content, sha, message){
   const url = `https://api.github.com/repos/${repo}/contents/${path}`;
+  if (sha === null || sha === undefined) {
+    try {
+      const existing = await ghGetFile(repo, path);
+      if (existing.sha) sha = existing.sha;
+    } catch (e) {}
+  }
   const bytes = new TextEncoder().encode(content);
   let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b));
+  const body = { message: message || `update ${path}`, content: btoa(bin) };
+  if (sha) body.sha = sha;
   const res = await ghFetch(url, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: message || `update ${path}`, content: btoa(bin), sha: sha || undefined })
+    body: JSON.stringify(body)
   });
   if (!res.ok) { const t = await res.text(); throw new Error(`PUT ${repo}/${path} — ${res.status}. ${t.slice(0,150)}`); }
   return res.json();
@@ -397,6 +400,7 @@ function mergeUniversities(base, delta){
 }
 
 async function saveChain(){
+  if (!DB) throw new Error('DB не загружена');
   const first = CHAIN[0];
   const firstRepo = cfg.siteRepo;
 
@@ -466,8 +470,7 @@ async function saveChain(){
     repos: DB.repos,
     tests: DB.tests
   });
-
-  await loadChain();
+  // НЕ вызываем loadChain — DB уже актуальна в памяти
 }
 
 async function writeChainData(chainRepo, startFile, data){
@@ -637,7 +640,6 @@ async function saveTest(test){
   }
 
   await saveManifest();
-  await saveChain();
   return metaEntry;
 }
 
@@ -687,7 +689,6 @@ async function deleteTestById(id){
   }
   delete DB.tests[id];
   await saveManifest();
-  await saveChain();
 }
 
 /* ============================================================
@@ -1020,6 +1021,7 @@ async function editTest(tid){
         showLoading('Сохранение...');
         try {
           await saveTest({ id: tid, title: t, raw: r.split('\n') });
+          await saveChain();
           renderTree();
           return true;
         } catch(e){ await uiAlert('Ошибка', e.message); return false; }
@@ -1050,148 +1052,6 @@ async function downloadTest(tid, format){
     URL.revokeObjectURL(url);
   } catch(e){ await uiAlert('Ошибка', e.message); }
   finally { hideLoading(); }
-}
-
-/* ============================================================
-   MIGRATION
-   ============================================================ */
-function needsMigration(rawData){
-  if (!rawData || !Array.isArray(rawData.universities)) return false;
-  for (const u of rawData.universities){
-    for (const f of u.faculties || []){
-      for (const c of f.courses || []){
-        for (const s of c.subjects || []){
-          if (Array.isArray(s.tests) && s.tests.length > 0) return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-function countOldTests(rawData){
-  let n = 0;
-  for (const u of rawData.universities || []){
-    for (const f of u.faculties || []){
-      for (const c of f.courses || []){
-        for (const s of c.subjects || []){
-          n += (s.tests || []).length;
-        }
-      }
-    }
-  }
-  return n;
-}
-
-async function migrateLegacy(){
-  const msg = $('migrationMsg');
-  showLoading('Чтение XDataBase.json...');
-
-  let rawData;
-  try {
-    const first = await ghGetFile(cfg.siteRepo, 'XDataBase.json');
-    if (!first.content) throw new Error('XDataBase.json не найден');
-    rawData = JSON.parse(first.content);
-  } catch(e){
-    hideLoading();
-    return uiAlert('Миграция', 'Не удалось прочитать XDataBase.json: ' + e.message);
-  }
-
-  if (!needsMigration(rawData)){
-    hideLoading();
-    return uiAlert('Миграция', 'Старый формат не обнаружен. Миграция не требуется.');
-  }
-
-  const total = countOldTests(rawData);
-  const ok = await uiConfirm(
-    'Миграция',
-    `Найдено тестов в старом формате: ${total}.\n\nБудет создано:\n• universities с testIds\n• data-репо (если нет)\n• каждый тест разложен по файлам\n\nСтарый XDataBase.json сохранится как XDataBase.json.bak.\n\nНачать?`,
-    'Начать миграцию'
-  );
-  if (!ok) { hideLoading(); return; }
-
-  if (!MANIFEST) MANIFEST = { dataRepos: [], groups: {}, activeGroup: {}, activeDataRepo: null };
-
-  try {
-    await ghPutFile(cfg.siteRepo, 'XDataBase.json.bak', JSON.stringify(rawData, null, 2), null, 'backup before migration');
-  } catch(e){
-    hideLoading();
-    return uiAlert('Миграция', 'Не удалось сохранить бэкап: ' + e.message + '\n\nМиграция отменена, данные не тронуты.');
-  }
-
-  const newUniversities = [];
-  let processed = 0;
-  const errors = [];
-
-  for (const u of rawData.universities || []){
-    const newU = { name: u.name, faculties: [] };
-    for (const f of u.faculties || []){
-      const newF = { name: f.name, courses: [] };
-      for (const c of f.courses || []){
-        const newC = { name: c.name, subjects: [] };
-        for (const s of c.subjects || []){
-          const newS = { name: s.name, testIds: [] };
-          const oldTests = s.tests || [];
-          for (const oldTest of oldTests){
-            if (!oldTest) continue;
-            const title = oldTest.title || 'Без названия';
-            const raw = oldTest.raw;
-            if (!raw) { errors.push(`«${title}» — нет raw`); continue; }
-            const rawArr = Array.isArray(raw) ? raw : String(raw).split('\n');
-            const questions = parseRawToQuestions(rawArr);
-            if (!questions.length) { errors.push(`«${title}» — 0 вопросов`); continue; }
-
-            const id = oldTest.id || uid('test');
-            try {
-              await saveTest({ id, title, raw: rawArr, questions });
-              newS.testIds.push(id);
-              processed++;
-              if (msg) msg.textContent = `Перенесено: ${processed} / ${total}`;
-            } catch(e){
-              errors.push(`«${title}» — ${e.message}`);
-            }
-          }
-          newC.subjects.push(newS);
-        }
-        newF.courses.push(newC);
-      }
-      newU.faculties.push(newF);
-    }
-    newUniversities.push(newU);
-  }
-
-  const newData = {
-    siteTitle: rawData.siteTitle || 'Тесты',
-    universities: newUniversities,
-    repos: [],
-    tests: {},
-    chainRepo: null,
-    next: null
-  };
-
-  try {
-    const first = await ghGetFile(cfg.siteRepo, 'XDataBase.json');
-    await ghPutFile(cfg.siteRepo, 'XDataBase.json', JSON.stringify(newData, null, 2), first.sha, 'migrate to sharded format');
-  } catch(e){
-    hideLoading();
-    return uiAlert('Миграция', 'Тесты перенесены, но не удалось записать новый XDataBase.json: ' + e.message);
-  }
-
-  try { await loadChain(); } catch(e){ console.warn('loadChain after migration failed:', e); }
-
-  hideLoading();
-
-  let text = `Перенесено тестов: ${processed} / ${total}.\n`;
-  if (errors.length){
-    text += `\nОшибки (${errors.length}):\n` + errors.slice(0, 10).join('\n');
-    if (errors.length > 10) text += `\n... и ещё ${errors.length - 10}`;
-  }
-  text += '\n\nСтарый файл сохранён как XDataBase.json.bak.';
-  await uiAlert('Миграция завершена', text);
-
-  renderTree();
-  refreshSelects({ keep: false });
-  $('siteTitleInput').value = DB.siteTitle || 'Тесты';
 }
 
 /* ============================================================
@@ -1377,8 +1237,9 @@ async function doLogout(){
     const id = uid('test');
     showLoading('Сохранение...');
     try {
+      s.testIds = s.testIds || [];
+      s.testIds.push(id);
       await saveTest({ id, title, raw: raw.split('\n'), questions });
-      s.testIds = s.testIds || []; s.testIds.push(id);
       await saveChain();
       renderTree();
       $('newTestTitle').value = ''; $('newTestRaw').value = '';
@@ -1431,11 +1292,6 @@ async function doLogout(){
       document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
     } catch(e){ await uiAlert('Ошибка', e.message); }
     finally { hideLoading(); }
-  };
-
-  $('migrateBtn').onclick = async () => {
-    if (!cfg.token || !cfg.siteRepo) return uiAlert('Миграция', 'Сначала подключитесь.');
-    await migrateLegacy();
   };
 
   $('uiModal').addEventListener('click', e => { if (e.target.id === 'uiModal') $('uiModal').classList.remove('show'); });
