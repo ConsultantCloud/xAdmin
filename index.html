@@ -392,6 +392,18 @@
     <div class="status-msg" id="settingsMsg"></div>
   </div>
 
+  <div class="card hidden" id="storageCard">
+    <h2>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+      Хранилище
+    </h2>
+    <div id="storageStatus" style="margin-bottom:12px; font-size:13px;">Проверка хранилища...</div>
+    <div class="row">
+      <button class="btn btn-accent hidden" id="initStorageBtn">Инициализировать внешнее хранилище</button>
+    </div>
+    <div class="status-msg" id="storageMsg"></div>
+  </div>
+
   <div class="card hidden" id="titleCard">
     <h2>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
@@ -501,7 +513,7 @@
 
 <div class="loading-overlay" id="loadingOverlay">
   <div class="spinner"></div>
-  <div class="loading-text">Сохранение в GitHub...</div>
+  <div class="loading-text">Загрузка...</div>
 </div>
 
 <script>
@@ -509,9 +521,13 @@
 const STORAGE_KEY = 'gh_test_admin_cfg_v6';
 const DRAFT_KEY = 'gh_test_admin_draft';
 const PATH_KEY = 'gh_test_admin_path';
+const STORAGE_REPO_NAME = 'XDataBase';
+const MAX_SIZE = 800 * 1024; // 800 КБ (лимит безопасного сохранения)
 let cfg = { token: '', repo: '' };
 let DATA = { siteTitle: 'Тесты', universities: [] };
 let currentPath = { ui: null, fi: null, ci: null, si: null };
+let STORAGE_MODE = false; // true, если используется внешний репозиторий
+let SHARDS = []; // Массив имен файлов в репозитории XDataBase
 
 function $(id) { return document.getElementById(id); }
 function esc(s) {
@@ -520,6 +536,9 @@ function esc(s) {
 }
 function uid(prefix) {
   return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6);
+}
+function randomName() {
+  return Math.random().toString(36).slice(2, 10) + '.json';
 }
 
 const ICONS = {
@@ -540,7 +559,8 @@ const ICONS = {
   chevron: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px; margin:0 2px;"><polyline points="9 18 15 12 9 6"></polyline></svg>',
   chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
-  pointer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>'
+  pointer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>',
+  db: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>'
 };
 
 function showMsg(el, text, ok) {
@@ -580,6 +600,246 @@ async function ghFetch(url, opts = {}) {
   } finally { clearTimeout(timer); }
 }
 
+// Проверка, существует ли репозиторий хранилища
+async function checkStorageRepo() {
+  try {
+    const res = await ghFetch(`https://api.github.com/repos/${getStorageRepo()}`);
+    return res.ok;
+  } catch(e) { return false; }
+}
+
+function getStorageRepo() {
+  const owner = cfg.repo.split('/')[0];
+  return `${owner}/${STORAGE_REPO_NAME}`;
+}
+
+async function createStorageRepo() {
+  const res = await ghFetch('https://api.github.com/user/repos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: STORAGE_REPO_NAME,
+      private: true,
+      description: 'Storage for xAdmin tests',
+      auto_init: true
+    })
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error('Не удалось создать репозиторий: ' + t);
+  }
+  return res.json();
+}
+
+// Инициализация хранилища
+async function initStorage() {
+  showLoading('Инициализация хранилища...');
+  try {
+    // 1. Проверяем/создаём репозиторий
+    const exists = await checkStorageRepo();
+    if (!exists) {
+      await createStorageRepo();
+    }
+
+    // 2. Берём текущие данные из основного файла (если есть)
+    let currentData = { siteTitle: 'Тесты', universities: [] };
+    try {
+      const mainRes = await ghGetFile('XDataBase.json');
+      if (mainRes.content) {
+        const parsed = JSON.parse(mainRes.content);
+        if (parsed.universities) currentData = parsed;
+      }
+    } catch(e) {}
+
+    // 3. Создаём первый шард
+    const shardName = randomName();
+    const shardContent = JSON.stringify(currentData.universities, null, 2);
+    await ghPutFileInStorage(shardName, shardContent, null, 'Создание начального шарда');
+
+    // 4. Перезаписываем основной XDataBase.json (только оглавление)
+    const newMain = {
+      siteTitle: currentData.siteTitle,
+      shards: [shardName]
+    };
+    const mainSha = (await ghGetFile('XDataBase.json')).sha;
+    await ghPutFile('XDataBase.json', JSON.stringify(newMain, null, 2), mainSha, 'Инициализация внешнего хранилища');
+
+    showMsg($('storageMsg'), 'Внешнее хранилище создано и инициализировано', true);
+    STORAGE_MODE = true;
+    SHARDS = [shardName];
+    DATA = currentData;
+    updateStorageUI();
+    renderTree();
+  } catch(e) {
+    showMsg($('storageMsg'), e.message, false);
+  } finally {
+    hideLoading();
+  }
+}
+
+async function updateStorageUI() {
+  if (!cfg.token || !cfg.repo) return;
+  const statusEl = $('storageStatus');
+  const btn = $('initStorageBtn');
+  
+  const exists = await checkStorageRepo();
+  if (exists) {
+    statusEl.innerHTML = 'Внешнее хранилище <b>найдено</b> (репозиторий ' + STORAGE_REPO_NAME + ')';
+    btn.classList.add('hidden');
+    STORAGE_MODE = true;
+  } else {
+    statusEl.innerHTML = 'Внешнее хранилище <b>не найдено</b>. Основной файл может вырасти больше 1 МБ.';
+    btn.classList.remove('hidden');
+    STORAGE_MODE = false;
+  }
+}
+
+// Сохранение в шард
+async function ghPutFileInStorage(filename, content, sha, message) {
+  const url = `https://api.github.com/repos/${getStorageRepo()}/contents/${filename}`;
+  const bytes = new TextEncoder().encode(content);
+  let bin = '';
+  bytes.forEach(b => bin += String.fromCharCode(b));
+  
+  // Получаем sha, если не передан
+  if (sha === null) {
+    const res = await ghFetch(url);
+    if (res.ok) {
+      const data = await res.json();
+      sha = data.sha;
+    }
+  }
+
+  const res = await ghFetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message: message || `update ${filename}`,
+      content: btoa(bin),
+      sha: sha || undefined
+    })
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`PUT ${filename} — ${res.status}. ${t.slice(0, 150)}`);
+  }
+  return res.json();
+}
+
+async function ghGetFileFromStorage(filename) {
+  const url = `https://api.github.com/repos/${getStorageRepo()}/contents/${filename}`;
+  const res = await ghFetch(url);
+  if (!res.ok) throw new Error(`GET ${filename} — ${res.status}`);
+  const data = await res.json();
+  const bin = atob(data.content.replace(/\n/g, ''));
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return { content: new TextDecoder().decode(bytes), sha: data.sha };
+}
+
+// Загрузка данных с учётом шардов
+async function loadData() {
+  const { content } = await ghGetFile('XDataBase.json');
+  if (!content) {
+    return { siteTitle: 'Тесты', universities: [] };
+  }
+  
+  const raw = JSON.parse(content);
+  
+  // Старый формат (всё в одном файле)
+  if (raw.universities && !raw.shards) {
+    STORAGE_MODE = false;
+    return {
+      siteTitle: raw.siteTitle || 'Тесты',
+      universities: Array.isArray(raw.universities) ? raw.universities : []
+    };
+  }
+  
+  // Новый формат (шарды)
+  if (raw.shards) {
+    STORAGE_MODE = true;
+    SHARDS = raw.shards;
+    let allUnis = [];
+    for (const shard of raw.shards) {
+      try {
+        const shardData = await ghGetFileFromStorage(shard);
+        const parsed = JSON.parse(shardData.content);
+        if (Array.isArray(parsed)) {
+          allUnis = allUnis.concat(parsed);
+        } else if (parsed.universities) {
+          allUnis = allUnis.concat(parsed.universities);
+        }
+      } catch(e) {
+        console.warn('Не удалось загрузить шард', shard, e);
+      }
+    }
+    return {
+      siteTitle: raw.siteTitle || 'Тесты',
+      universities: allUnis
+    };
+  }
+
+  return { siteTitle: 'Тесты', universities: [] };
+}
+
+// Сохранение с учётом шардов и размера
+async function saveData() {
+  // Если не режим шардов — проверяем размер
+  if (!STORAGE_MODE) {
+    const jsonStr = JSON.stringify(DATA, null, 2);
+    const size = new Blob([jsonStr]).size;
+    if (size > MAX_SIZE) {
+      throw new Error(`Файл слишком большой (${(size/1024).toFixed(0)} КБ). Нажмите «Инициализировать внешнее хранилище» в блоке Хранилище.`);
+    }
+    return withSaveLock(async () => {
+      showLoading('Сохранение в GitHub...');
+      try {
+        const { sha } = await ghGetFile('XDataBase.json');
+        await ghPutFile('XDataBase.json', jsonStr, sha, 'Обновление базы тестов');
+      } finally { hideLoading(); }
+    });
+  }
+
+  // Режим шардов
+  return withSaveLock(async () => {
+    showLoading('Сохранение в хранилище...');
+    try {
+      // 1. Формируем шарды. Пока просто всё в один (первый) шард.
+      // В будущем можно будет распределять по размеру.
+      const firstShard = SHARDS[0] || randomName();
+      const content = JSON.stringify(DATA.universities, null, 2);
+      const size = new Blob([content]).size;
+      
+      // Если шард > лимита — создаём новый
+      if (size > MAX_SIZE) {
+        // Логика: новый шард получит все ВУЗы. Старый оставим пустым? 
+        // Для простоты пока просто создадим новый.
+        const newShard = randomName();
+        await ghPutFileInStorage(newShard, content, null, 'Создание нового шарда');
+        SHARDS.push(newShard);
+        // Очищаем первый, чтобы не дублировалось
+        await ghPutFileInStorage(firstShard, '[]', null, 'Очистка');
+      } else {
+        await ghPutFileInStorage(firstShard, content, null, 'Обновление шарда');
+      }
+
+      // 2. Обновляем оглавление
+      const newMain = {
+        siteTitle: DATA.siteTitle,
+        shards: SHARDS
+      };
+      const { sha } = await ghGetFile('XDataBase.json');
+      await ghPutFile('XDataBase.json', JSON.stringify(newMain, null, 2), sha, 'Обновление оглавления');
+    } finally { hideLoading(); }
+  });
+}
+
+let saveChain = Promise.resolve();
+function withSaveLock(fn) {
+  const next = saveChain.then(fn, fn);
+  saveChain = next.catch(() => {});
+  return next;
+}
+
 async function ghGetFile(path) {
   const url = `https://api.github.com/repos/${cfg.repo}/contents/${path}`;
   const res = await ghFetch(url);
@@ -610,56 +870,6 @@ async function ghPutFile(path, content, sha, message) {
     throw new Error(`PUT ${path} — ${res.status}. ${t.slice(0, 150)}`);
   }
   return res.json();
-}
-
-let saveChain = Promise.resolve();
-function withSaveLock(fn) {
-  const next = saveChain.then(fn, fn);
-  saveChain = next.catch(() => {});
-  return next;
-}
-
-async function loadData() {
-  const { content } = await ghGetFile('XDataBase.json');
-  if (!content) return { siteTitle: 'Тесты', universities: [] };
-  let raw;
-  try { raw = JSON.parse(content); }
-  catch (e) { throw new Error('XDataBase.json содержит некорректный JSON'); }
-
-  if (raw && raw.subjects && !raw.universities) {
-    return {
-      siteTitle: raw.siteTitle || 'Тесты',
-      universities: [],
-      legacySubjects: Array.isArray(raw.subjects) ? raw.subjects : []
-    };
-  }
-
-  return {
-    siteTitle: raw.siteTitle || 'Тесты',
-    universities: Array.isArray(raw.universities) ? raw.universities : [],
-    ...(raw.legacySubjects ? { legacySubjects: raw.legacySubjects } : {})
-  };
-}
-
-async function saveData() {
-  const snapshot = JSON.parse(JSON.stringify(DATA));
-  return withSaveLock(async () => {
-    showLoading('Сохранение в GitHub...');
-    try {
-      const { sha } = await ghGetFile('XDataBase.json');
-      await ghPutFile(
-        'XDataBase.json',
-        JSON.stringify(snapshot, null, 2),
-        sha,
-        'Обновление базы тестов'
-      );
-    } catch (e) {
-      console.error('saveData failed:', e);
-      throw e;
-    } finally {
-      hideLoading();
-    }
-  });
 }
 
 /* ============================================================
@@ -842,10 +1052,6 @@ function diagnoseRaw(cleaned) {
   return { questions, noPlus, noMinus, fewOpts, noOpts, byCorrectCount };
 }
 
-/* ============================================================
-   Diagnostics panel & Search
-   ============================================================ */
-
 function renderDiagPanel(panelEl, textareaEl, cleaned) {
   if (!panelEl) return;
   if (!cleaned || !cleaned.trim()) {
@@ -930,7 +1136,6 @@ function renderSearchResults(resultsEl, textareaEl, cleaned, query) {
   });
 }
 
-// Улучшенный highlight с поддержкой одинаковых вопросов
 function highlightQuestionInTextarea(textareaEl, idx, questions) {
   if (!textareaEl) return;
   const qn = questions[idx];
@@ -938,7 +1143,6 @@ function highlightQuestionInTextarea(textareaEl, idx, questions) {
   const needle = qn.q.trim();
   if (!needle) return;
 
-  // Ищем, сколько таких же вопросов (с таким же текстом) было ДО текущего
   let occurrence = 0;
   for (let i = 0; i < idx; i++) {
     if (questions[i].q.trim().toLowerCase() === needle.toLowerCase()) occurrence++;
@@ -948,7 +1152,6 @@ function highlightQuestionInTextarea(textareaEl, idx, questions) {
   let pos = -1;
   let startSearch = 0;
   
-  // Ищем нужное вхождение
   for (let c = 0; c <= occurrence; c++) {
     pos = hay.toLowerCase().indexOf(needle.toLowerCase(), startSearch);
     if (pos === -1) break;
@@ -956,7 +1159,6 @@ function highlightQuestionInTextarea(textareaEl, idx, questions) {
   }
 
   if (pos === -1) {
-    // Фоллбэк: если не нашли нужное вхождение, ищем хоть какое-то
     pos = hay.toLowerCase().indexOf(needle.toLowerCase());
     if (pos === -1) return;
   }
@@ -964,16 +1166,11 @@ function highlightQuestionInTextarea(textareaEl, idx, questions) {
   textareaEl.focus();
   textareaEl.setSelectionRange(pos, pos + needle.length);
   
-  // Прокрутка до выделенного текста
   const before = hay.slice(0, pos);
   const lineHeight = parseFloat(getComputedStyle(textareaEl).lineHeight) || 20;
   const linesBefore = before.split('\n').length - 1;
   textareaEl.scrollTop = Math.max(0, linesBefore * lineHeight - textareaEl.clientHeight / 2);
 }
-
-/* ============================================================
-   File import
-   ============================================================ */
 
 function decodeFileBuffer(buffer) {
   try {
@@ -1019,10 +1216,6 @@ function handleFileImport(file, textareaEl, diagPanelEl, searchResultsEl, msgEl)
   };
   reader.readAsArrayBuffer(file);
 }
-
-/* ============================================================
-   Modal — стек
-   ============================================================ */
 
 const modalStack = [];
 
@@ -1108,10 +1301,6 @@ function uiAlert(title, text) {
     ]
   });
 }
-
-/* ============================================================
-   Preview & Statistics & Form mode
-   ============================================================ */
 
 function showPreviewModal(rawText) {
   const cleaned = cleanRaw(rawText);
@@ -1336,7 +1525,6 @@ function renderFormEditor(containerEl, questions, onSave) {
       <button type="button" class="btn btn-dark" style="margin-top:8px; padding:4px 10px; font-size:12px;" data-add-opt="1">+ Добавить вариант</button>
     `;
     
-    // Обработчики
     card.querySelector('[data-del-q]').addEventListener('click', () => {
       questions.splice(qi, 1);
       renderFormEditor(containerEl, questions, onSave);
@@ -1398,10 +1586,6 @@ function buildRawFromQuestions(questions) {
     return lines.join('\n');
   }).join('\n\n');
 }
-
-/* ============================================================
-   Selects + tree
-   ============================================================ */
 
 const selUniversity = $('selUniversity');
 const selFaculty = $('selFaculty');
@@ -2092,6 +2276,7 @@ async function doLogout() {
   $('connStatus').className = 'status offline';
   $('settingsCard').classList.remove('hidden');
   $('headerLogoutBtn').classList.add('hidden');
+  $('storageCard').classList.add('hidden');
   ['titleCard','addCard','listCard'].forEach(id => $(id).classList.add('hidden'));
 
   DATA = { siteTitle: 'Тесты', universities: [] };
@@ -2327,6 +2512,8 @@ $('downloadJsonBtn').onclick = () => {
   URL.revokeObjectURL(url);
 };
 
+$('initStorageBtn').onclick = initStorage;
+
 async function connect() {
   const msg = $('settingsMsg');
   if (!cfg.token || !cfg.repo) return showMsg(msg, 'Заполни поля', false);
@@ -2335,12 +2522,10 @@ async function connect() {
   try {
     DATA = await loadData();
     
-    // Восстановление позиции из localStorage (если было)
     try {
       const savedPath = localStorage.getItem(PATH_KEY);
       if (savedPath) {
         const p = JSON.parse(savedPath);
-        // Валидация пути (чтобы не было ошибок, если структура изменилась)
         if (p.ui !== null && DATA.universities[p.ui]) {
           currentPath.ui = p.ui;
           if (p.fi !== null && DATA.universities[p.ui].faculties && DATA.universities[p.ui].faculties[p.fi]) {
@@ -2360,10 +2545,12 @@ async function connect() {
     $('connStatus').className = 'status online';
     $('settingsCard').classList.add('hidden');
     $('headerLogoutBtn').classList.remove('hidden');
+    $('storageCard').classList.remove('hidden');
     ['titleCard','addCard','listCard'].forEach(id => $(id).classList.remove('hidden'));
     $('siteTitleInput').value = DATA.siteTitle;
     refreshSelects({ keep: false });
     renderTree();
+    updateStorageUI();
     if (DATA.legacySubjects && DATA.legacySubjects.length) {
       showMsg(msg, `Внимание: в базе найден старый формат (subjects). Данные сохранены в legacySubjects и не потеряны.`, false);
     }
