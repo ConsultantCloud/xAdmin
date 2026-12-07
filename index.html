@@ -332,7 +332,14 @@ async function ghPutFile(repo, path, content, sha, message){
   const body = { message: message || `update ${path}`, content: btoa(bin) };
   if (sha) body.sha = sha;
   const res = await ghFetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!res.ok) { const t = await res.text(); throw new Error(`PUT ${repo}/${path} — ${res.status}. ${t.slice(0,150)}`); }
+  if (!res.ok) { 
+    const t = await res.text(); 
+    if (res.status === 404 && !sha) {
+      await new Promise(r => setTimeout(r, 2000));
+      return ghPutFile(repo, path, content, null, message);
+    }
+    throw new Error(`PUT ${repo}/${path} — ${res.status}. ${t.slice(0,150)}`); 
+  }
   return res.json();
 }
 
@@ -729,6 +736,27 @@ async function loadChain(){
     next = d.next;
   }
   DB = mergeChain(CHAIN);
+  
+  // АВТООЧИСТКА ПРИЗРАКОВ
+  let cleaned = false;
+  for (const u of DB.universities) {
+    for (const f of u.faculties || []) {
+      for (const c of f.courses || []) {
+        for (const s of c.subjects || []) {
+          if (Array.isArray(s.testIds)) {
+            const initialLen = s.testIds.length;
+            s.testIds = s.testIds.filter(tid => DB.tests[tid]);
+            if (s.testIds.length !== initialLen) cleaned = true;
+          }
+        }
+      }
+    }
+  }
+  if (cleaned) {
+    console.log('Очищены "тесты-призраки" из дерева');
+    await saveChain();
+  }
+  
   return DB;
 }
 
@@ -890,6 +918,7 @@ function splitTestIfNeeded(test){
     parts.push(partName);
   }
   for (const f of partFiles){ const d = JSON.parse(f.content); d.totalParts = partFiles.length; f.content = JSON.stringify(d, null, 2); }
+  if (parts.length === 1) return { parts: null, files: [{ name: parts[0], content: partFiles[0].content }] };
   return { parts, files: partFiles };
 }
 
@@ -977,10 +1006,24 @@ async function deleteTestById(id){
       }
     } catch(e){ console.warn('group update failed', gf, e); errors.push('group ' + gf + ': ' + e.message); }
   }
+  
+  // УДАЛЕНИЕ ID ИЗ testIds ВО ВСЕХ ПРЕДМЕТАХ
+  for (const u of DB.universities) {
+    for (const f of u.faculties || []) {
+      for (const c of f.courses || []) {
+        for (const s of c.subjects || []) {
+          if (s.testIds) {
+            s.testIds = s.testIds.filter(tid => tid !== id);
+          }
+        }
+      }
+    }
+  }
+
   delete DB.tests[id];
   await saveManifest();
   await saveChain();
-  if (errors.length) await uiAlert('Не удалось удалить', errors.join('\n'));
+  if (errors.length) console.warn('Не удалось удалить некоторые файлы:', errors);
 }
 
 async function cleanOrphans(){
@@ -1185,7 +1228,7 @@ function renderTree() {
     const tIds = s.testIds || [];
     contentHTML = tIds.length === 0 ? '<div class="hint" style="text-align:center; padding:10px;">Нет тестов</div>' : tIds.map((tid) => {
       const meta = DB.tests[tid] || {};
-      return `<div class="test-item"><div class="test-item-info"><div class="test-item-title">${ICONS.file} ${esc(meta.title || tid)}</div><div class="meta">Вопросов: ${meta.questionCount || 0}${meta.parts ? ' (частей: ' + meta.parts.length + ')' : ''}</div></div><div class="nav-row-actions"><button class="btn btn-dark" data-clone="test" data-tid="${tid}" title="Дублировать">${ICONS.copy}</button><button class="btn btn-dark" data-download-txt="${tid}" title="Скачать .txt">${ICONS.download}</button><button class="btn btn-dark" data-edit-test="${tid}" title="Редактировать">${ICONS.edit}</button><button class="btn btn-danger" data-del-test="${tid}" title="Удалить">${ICONS.trash}</button></div></div>`;
+      return `<div class="test-item"><div class="test-item-info"><div class="test-item-title">${ICONS.file} ${esc(meta.title || tid)}</div><div class="meta">Вопросов: ${meta.questionCount || 0}</div></div><div class="nav-row-actions"><button class="btn btn-dark" data-clone="test" data-tid="${tid}" title="Дублировать">${ICONS.copy}</button><button class="btn btn-dark" data-download-txt="${tid}" title="Скачать .txt">${ICONS.download}</button><button class="btn btn-dark" data-edit-test="${tid}" title="Редактировать">${ICONS.edit}</button><button class="btn btn-danger" data-del-test="${tid}" title="Удалить">${ICONS.trash}</button></div></div>`;
     }).join('');
   }
   box.innerHTML = `<div class="breadcrumbs">${crumbsHTML}</div>${contentHTML}`;
