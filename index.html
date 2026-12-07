@@ -206,6 +206,7 @@
     <div class="row" style="margin-top:16px;">
       <button class="btn btn-dark" id="reloadBtn">Обновить</button>
       <button class="btn btn-dark" id="downloadJsonBtn">Скачать базу (JSON)</button>
+      <button class="btn btn-danger" id="cleanBtn">Очистить шарды (сироты)</button>
     </div>
   </div>
 
@@ -337,9 +338,8 @@ async function createRepo(name){
 }
 
 /* ============================================================
-   SHARDING CORE — цепочка XDataBase.json -> {hex}.json -> ...
+   SHARDING CORE
    ============================================================ */
-
 async function loadChain(){
   CHAIN = [];
   const first = await ghGetFile(cfg.siteRepo, 'XDataBase.json');
@@ -356,7 +356,6 @@ async function loadChain(){
     CHAIN.push({ repo: next.repo, file: next.file, sha: r.sha, data: d });
     next = d.next;
   }
-
   DB = mergeChain(CHAIN);
   return DB;
 }
@@ -403,14 +402,7 @@ async function saveChain(){
   if (!DB) throw new Error('DB не загружена');
   const first = CHAIN[0];
   const firstRepo = cfg.siteRepo;
-
-  const firstData = {
-    siteTitle: DB.siteTitle,
-    universities: DB.universities,
-    repos: DB.repos,
-    tests: DB.tests
-  };
-
+  const firstData = { siteTitle: DB.siteTitle, universities: DB.universities, repos: DB.repos, tests: DB.tests };
   let firstStr = JSON.stringify(firstData, null, 2);
 
   if (bytesOf(firstStr) <= LIMIT_FILE){
@@ -430,74 +422,45 @@ async function saveChain(){
 
   const nextFile = randHex(10) + '.json';
   const firstSmall = {
-    siteTitle: DB.siteTitle,
-    universities: DB.universities,
-    repos: [],
-    tests: {},
-    chainRepo,
-    next: { repo: chainRepo, file: nextFile }
+    siteTitle: DB.siteTitle, universities: DB.universities,
+    repos: [], tests: {}, chainRepo, next: { repo: chainRepo, file: nextFile }
   };
   let firstSmallStr = JSON.stringify(firstSmall, null, 2);
-
   let restUniversities = [];
   if (bytesOf(firstSmallStr) > LIMIT_FILE){
     const unis = DB.universities;
     const inFirst = [];
     let rest = [];
     for (let i = 0; i < unis.length; i++){
-      const candidate = {
-        siteTitle: DB.siteTitle,
-        universities: inFirst.concat([unis[i]]),
-        repos: [], tests: {},
-        chainRepo,
-        next: firstSmall.next
-      };
-      if (bytesOf(JSON.stringify(candidate, null, 2)) > LIMIT_FILE && inFirst.length > 0){
-        rest = unis.slice(i);
-        break;
-      }
+      const candidate = { siteTitle: DB.siteTitle, universities: inFirst.concat([unis[i]]), repos: [], tests: {}, chainRepo, next: firstSmall.next };
+      if (bytesOf(JSON.stringify(candidate, null, 2)) > LIMIT_FILE && inFirst.length > 0){ rest = unis.slice(i); break; }
       inFirst.push(unis[i]);
     }
     firstSmall.universities = inFirst;
     restUniversities = rest;
   }
-
   firstSmallStr = JSON.stringify(firstSmall, null, 2);
   await ghPutFile(firstRepo, 'XDataBase.json', firstSmallStr, first.sha, 'update XDataBase.json (sharded)');
-
-  await writeChainData(chainRepo, nextFile, {
-    universities: restUniversities,
-    repos: DB.repos,
-    tests: DB.tests
-  });
-  // НЕ вызываем loadChain — DB уже актуальна в памяти
+  await writeChainData(chainRepo, nextFile, { universities: restUniversities, repos: DB.repos, tests: DB.tests });
 }
 
 async function writeChainData(chainRepo, startFile, data){
-  const unis = data.universities || [];
-  const repos = data.repos || [];
-  const tests = data.tests || {};
-
+  const unis = data.universities || [], repos = data.repos || [], tests = data.tests || {};
   const allKeys = Object.keys(tests);
   const candidate = { universities: unis, repos, tests, next: null };
   if (bytesOf(JSON.stringify(candidate, null, 2)) <= LIMIT_FILE){
     await ghPutFile(chainRepo, startFile, JSON.stringify(candidate, null, 2), null, 'write chain file');
     return;
   }
-
-  const keysInFile = [];
-  const testsInFile = {};
+  const keysInFile = [], testsInFile = {};
   let currentSize = bytesOf(JSON.stringify({ universities: unis, repos, tests: {}, next: null }, null, 2));
   for (const k of allKeys){
     const testSize = bytesOf(JSON.stringify({ [k]: tests[k] }, null, 2));
     if (currentSize + testSize > LIMIT_FILE && keysInFile.length > 0) break;
-    keysInFile.push(k);
-    testsInFile[k] = tests[k];
-    currentSize += testSize;
+    keysInFile.push(k); testsInFile[k] = tests[k]; currentSize += testSize;
   }
   const restTests = {};
   for (const k of allKeys) if (!keysInFile.includes(k)) restTests[k] = tests[k];
-
   const fileData = { universities: unis, repos, tests: testsInFile, next: null };
   if (Object.keys(restTests).length > 0){
     const nextFile = randHex(10) + '.json';
@@ -512,7 +475,6 @@ async function writeChainData(chainRepo, startFile, data){
 /* ============================================================
    DATA REPO / GROUPS / TESTS
    ============================================================ */
-
 async function ensureDataRepo(){
   let repos = MANIFEST.dataRepos || [];
   if (!repos.length){
@@ -556,14 +518,10 @@ async function ensureGroup(repo){
 function splitTestIfNeeded(test){
   const base = randHex(12);
   const full = JSON.stringify(test, null, 2);
-  if (bytesOf(full) <= LIMIT_FILE){
-    return { parts: null, files: [{ name: base + '.json', content: full }] };
-  }
+  if (bytesOf(full) <= LIMIT_FILE) return { parts: null, files: [{ name: base + '.json', content: full }] };
   const questions = test.questions || [];
-  const partFiles = [];
-  const parts = [];
-  let current = [];
-  let currentSize = 0;
+  const partFiles = [], parts = [];
+  let current = [], currentSize = 0;
   const headerSize = bytesOf(JSON.stringify({ id: test.id, title: test.title, partIndex: 1, totalParts: 1, questions: [] }, null, 2));
   let partIndex = 1;
   for (let i = 0; i < questions.length; i++){
@@ -581,32 +539,24 @@ function splitTestIfNeeded(test){
     partFiles.push({ name: partName, content: JSON.stringify({ id: test.id, title: test.title, partIndex, totalParts: 0, questions: current }, null, 2) });
     parts.push(partName);
   }
-  for (const f of partFiles){
-    const d = JSON.parse(f.content);
-    d.totalParts = partFiles.length;
-    f.content = JSON.stringify(d, null, 2);
-  }
+  for (const f of partFiles){ const d = JSON.parse(f.content); d.totalParts = partFiles.length; f.content = JSON.stringify(d, null, 2); }
   return { parts, files: partFiles };
 }
 
 async function saveTest(test){
   const questions = test.questions || parseRawToQuestions(test.raw);
   const record = { id: test.id, title: test.title, raw: test.raw, questions };
-
   const { parts, files } = splitTestIfNeeded(record);
   const repo = await ensureDataRepo();
   const group = await ensureGroup(repo);
-
   for (const f of files){
     await ghPutFile(repo, f.name, f.content, null, 'save test');
     const entry = MANIFEST.dataRepos.find(r => r.repo === repo);
     if (entry){ entry.bytes += bytesOf(f.content); entry.files++; }
   }
-
   const metaEntry = {
     id: test.id, title: test.title,
-    file: parts ? parts[0] : files[0].name,
-    parts: parts,
+    file: parts ? parts[0] : files[0].name, parts: parts,
     questionCount: questions.length,
     bytes: files.reduce((a, f) => a + bytesOf(f.content), 0),
     updatedAt: Date.now()
@@ -614,7 +564,6 @@ async function saveTest(test){
   const existingIdx = group.entries.findIndex(e => e.id === test.id);
   if (existingIdx >= 0) group.entries[existingIdx] = metaEntry;
   else group.entries.push(metaEntry);
-
   let groupStr = JSON.stringify(group.entries, null, 2);
   if (bytesOf(groupStr) > LIMIT_FILE){
     const newGroupFile = randHex(10) + '.json';
@@ -627,18 +576,9 @@ async function saveTest(test){
   } else {
     await ghPutFile(repo, group.file, groupStr, group.sha, 'update group');
   }
-
-  DB.tests[test.id] = {
-    repo, file: metaEntry.file, parts: metaEntry.parts,
-    title: test.title, questionCount: metaEntry.questionCount
-  };
-  if (!DB.repos.find(r => r.repo === repo)){
-    DB.repos.push({ repo, groups: (MANIFEST.groups[repo] || []).slice() });
-  } else {
-    const r = DB.repos.find(r => r.repo === repo);
-    r.groups = (MANIFEST.groups[repo] || []).slice();
-  }
-
+  DB.tests[test.id] = { repo, file: metaEntry.file, parts: metaEntry.parts, title: test.title, questionCount: metaEntry.questionCount };
+  if (!DB.repos.find(r => r.repo === repo)) DB.repos.push({ repo, groups: (MANIFEST.groups[repo] || []).slice() });
+  else DB.repos.find(r => r.repo === repo).groups = (MANIFEST.groups[repo] || []).slice();
   await saveManifest();
   return metaEntry;
 }
@@ -665,15 +605,22 @@ async function loadTest(id){
   return merged;
 }
 
+/* УДАЛЕНИЕ: файлы в шардах + индекс групп + XDataBase.json */
 async function deleteTestById(id){
   const meta = DB.tests[id];
   if (!meta) return;
+  const errors = [];
   const filesToDelete = meta.parts ? meta.parts.slice() : [meta.file];
   for (const f of filesToDelete){
     try {
       const r = await ghGetFile(meta.repo, f);
-      if (r.sha) await ghDeleteFile(meta.repo, f, r.sha);
-    } catch(e){ console.warn('delete file', f, e); }
+      if (r.sha){
+        await ghDeleteFile(meta.repo, f, r.sha);
+        console.log('Удалён файл', meta.repo, f);
+      } else {
+        console.warn('Файл не найден (пропуск)', meta.repo, f);
+      }
+    } catch(e){ console.warn('delete file', f, e); errors.push(f + ': ' + e.message); }
   }
   const groupFiles = (MANIFEST.groups[meta.repo] || []);
   for (const gf of groupFiles){
@@ -685,24 +632,78 @@ async function deleteTestById(id){
       if (filtered.length !== entries.length){
         await ghPutFile(meta.repo, gf, JSON.stringify(filtered, null, 2), r.sha, 'remove from group');
       }
-    } catch(e){}
+    } catch(e){ console.warn('group update failed', gf, e); }
   }
   delete DB.tests[id];
   await saveManifest();
+  await saveChain();
+  if (errors.length) await uiAlert('Не удалось удалить файлы', errors.join('\n'));
+}
+
+/* ОЧИСТКА СИРОТ: удаляет файлы в data-репо, которых нет в DB.tests и MANIFEST.groups */
+async function cleanOrphans(){
+  const ok = await uiConfirm('Очистка шардов', 'Удалить все файлы в data-репо, которых нет в текущей базе?\n\nБудут удалены только сироты. Живые тесты и группы не тронуты.\n\nДействие необратимо.', 'Очистить', true);
+  if (!ok) return;
+  if (!DB || !MANIFEST){ await uiAlert('Ошибка', 'Сначала подключитесь'); return; }
+
+  // Восстановим MANIFEST.groups из DB.repos, если пусто
+  MANIFEST.groups = MANIFEST.groups || {};
+  for (const r of (DB.repos || [])) MANIFEST.groups[r.repo] = r.groups || [];
+  if (!MANIFEST.dataRepos || !MANIFEST.dataRepos.length){
+    MANIFEST.dataRepos = (DB.repos || []).map(r => ({ repo: r.repo, bytes: 0, files: 0 }));
+  }
+  await saveManifest();
+
+  const alive = new Set();
+  for (const tid of Object.keys(DB.tests)){
+    const m = DB.tests[tid];
+    if (m.file) alive.add(m.repo + '::' + m.file);
+    if (m.parts) for (const p of m.parts) alive.add(m.repo + '::' + p);
+  }
+  for (const repo of Object.keys(MANIFEST.groups || {})){
+    for (const g of MANIFEST.groups[repo]) alive.add(repo + '::' + g);
+  }
+
+  showLoading('Сканирование шардов...');
+  let totalDeleted = 0;
+  const errors = [];
+  try {
+    for (const dr of MANIFEST.dataRepos){
+      const repo = dr.repo;
+      let files = [];
+      try {
+        const res = await ghFetch(`https://api.github.com/repos/${repo}/contents/`);
+        if (!res.ok){ errors.push(repo + ': список — ' + res.status); continue; }
+        files = await res.json();
+      } catch(e){ errors.push(repo + ': ' + e.message); continue; }
+      if (!Array.isArray(files)) continue;
+      for (const f of files){
+        if (f.type !== 'file') continue;
+        const key = repo + '::' + f.name;
+        if (alive.has(key)) continue;
+        try {
+          await ghDeleteFile(repo, f.name, f.sha);
+          totalDeleted++;
+          console.log('Удалён', repo, f.name);
+        } catch(e){ errors.push(repo + '/' + f.name + ': ' + e.message); }
+      }
+    }
+  } finally { hideLoading(); }
+
+  let text = 'Удалено файлов: ' + totalDeleted;
+  if (errors.length){
+    text += '\n\nОшибки (' + errors.length + '):\n' + errors.slice(0, 10).join('\n');
+    if (errors.length > 10) text += '\n... и ещё ' + (errors.length - 10);
+  }
+  await uiAlert('Очистка завершена', text);
 }
 
 /* ============================================================
    MANIFEST
    ============================================================ */
-function saveManifest(){
-  localStorage.setItem(MANIFEST_KEY, JSON.stringify(MANIFEST));
-  return Promise.resolve();
-}
+function saveManifest(){ localStorage.setItem(MANIFEST_KEY, JSON.stringify(MANIFEST)); return Promise.resolve(); }
 function loadManifestFromStorage(){
-  try {
-    const raw = localStorage.getItem(MANIFEST_KEY);
-    MANIFEST = raw ? JSON.parse(raw) : null;
-  } catch(e){ MANIFEST = null; }
+  try { const raw = localStorage.getItem(MANIFEST_KEY); MANIFEST = raw ? JSON.parse(raw) : null; } catch(e){ MANIFEST = null; }
 }
 
 /* ============================================================
@@ -715,9 +716,7 @@ function parseRawToQuestions(raw){
   blocks.forEach(block => {
     const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
     if (!lines.length) return;
-    const q = lines[0];
-    const opts = [];
-    const correctSet = [];
+    const q = lines[0]; const opts = []; const correctSet = [];
     for (let i = 1; i < lines.length; i++){
       const l = lines[i];
       if (l.startsWith('+') || l.startsWith('*')) { opts.push(l.slice(1).trim()); correctSet.push(opts.length - 1); }
@@ -727,7 +726,6 @@ function parseRawToQuestions(raw){
   });
   return out;
 }
-
 function buildRawFromQuestions(questions){
   return questions.map(q => {
     let lines = [q.q.trim()];
@@ -740,10 +738,7 @@ function buildRawFromQuestions(questions){
    UI — дерево
    ============================================================ */
 let selUniversity, selFaculty, selCourse, selSubject;
-
-function fillSelect(sel, items, placeholder){
-  sel.innerHTML = `<option value="">${placeholder}</option>` + items.map((item, i) => `<option value="${i}">${esc(item.name)}</option>`).join('');
-}
+function fillSelect(sel, items, placeholder){ sel.innerHTML = `<option value="">${placeholder}</option>` + items.map((item, i) => `<option value="${i}">${esc(item.name)}</option>`).join(''); }
 
 function refreshSelects({ ui=null, fi=null, ci=null, si=null, keep=false }={}){
   if (!DB) return;
@@ -755,32 +750,22 @@ function refreshSelects({ ui=null, fi=null, ci=null, si=null, keep=false }={}){
   const curFi = fi !== null ? fi : prevFi;
   const curCi = ci !== null ? ci : prevCi;
   const curSi = si !== null ? si : prevSi;
-
   fillSelect(selUniversity, DB.universities, 'Выберите ВУЗ');
-  selUniversity.value = '';
-  selUniversity.dispatchEvent(new Event('change'));
-
+  selUniversity.value = ''; selUniversity.dispatchEvent(new Event('change'));
   if (!isNaN(curUi) && DB.universities[curUi]){
-    selUniversity.value = String(curUi);
-    selUniversity.dispatchEvent(new Event('change'));
+    selUniversity.value = String(curUi); selUniversity.dispatchEvent(new Event('change'));
     const u = DB.universities[curUi];
     if (!isNaN(curFi) && u.faculties && u.faculties[curFi]){
-      selFaculty.value = String(curFi);
-      selFaculty.dispatchEvent(new Event('change'));
+      selFaculty.value = String(curFi); selFaculty.dispatchEvent(new Event('change'));
       const f = u.faculties[curFi];
       if (!isNaN(curCi) && f.courses && f.courses[curCi]){
-        selCourse.value = String(curCi);
-        selCourse.dispatchEvent(new Event('change'));
+        selCourse.value = String(curCi); selCourse.dispatchEvent(new Event('change'));
         const c = f.courses[curCi];
-        if (!isNaN(curSi) && c.subjects && c.subjects[curSi]){
-          selSubject.value = String(curSi);
-          selSubject.dispatchEvent(new Event('change'));
-        }
+        if (!isNaN(curSi) && c.subjects && c.subjects[curSi]){ selSubject.value = String(curSi); selSubject.dispatchEvent(new Event('change')); }
       }
     }
   }
 }
-
 function getU(){ return DB.universities[Number(selUniversity.value)]; }
 function getF(){ const u = getU(); return u && u.faculties ? u.faculties[Number(selFaculty.value)] : null; }
 function getC(){ const f = getF(); return f && f.courses ? f.courses[Number(selCourse.value)] : null; }
@@ -788,28 +773,21 @@ function getS(){ const c = getC(); return c && c.subjects ? c.subjects[Number(se
 
 function renderTree(){
   const box = $('treeBox');
-  if (!DB || !DB.universities.length){
-    box.innerHTML = '<div class="hint" style="text-align:center;">Пока нет ни одного ВУЗа</div>';
-    return;
-  }
-
+  if (!DB || !DB.universities.length){ box.innerHTML = '<div class="hint" style="text-align:center;">Пока нет ни одного ВУЗа</div>'; return; }
   const u = currentPath.ui !== null ? DB.universities[currentPath.ui] : null;
   const f = u && currentPath.fi !== null && u.faculties ? u.faculties[currentPath.fi] : null;
   const c = f && currentPath.ci !== null && f.courses ? f.courses[currentPath.ci] : null;
   const s = c && currentPath.si !== null && c.subjects ? c.subjects[currentPath.si] : null;
-
   let crumbs = `<span class="crumb" data-nav="root">Главная</span>`;
   if (u) crumbs += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="uni">${esc(u.name)}</span>`;
   if (f) crumbs += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="fac">${esc(f.name)}</span>`;
   if (c) crumbs += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="course">${esc(c.name)}</span>`;
   if (s) crumbs += ` <span class="sep">${ICONS.chevron}</span> <span class="crumb" data-nav="subj">${esc(s.name)}</span>`;
-
   function actions(editAttrs, delAttrs, extra=''){
     return `<div class="nav-row-actions">${extra}
       <button class="btn btn-dark" ${editAttrs} title="Редактировать">${ICONS.edit}</button>
       <button class="btn btn-danger" ${delAttrs} title="Удалить">${ICONS.trash}</button></div>`;
   }
-
   let content = '';
   if (!u){
     content = DB.universities.map((uni, idx) => `
@@ -861,32 +839,17 @@ function renderTree(){
       </div>`;
     }).join('') || '<div class="hint" style="text-align:center;">Нет тестов</div>';
   }
-
   box.innerHTML = `<div class="breadcrumbs">${crumbs}</div>${content}`;
-
   box.querySelectorAll('.crumb').forEach(el => el.onclick = () => { goBack(el.dataset.nav); });
-  box.querySelectorAll('.nav-row[data-nav]').forEach(el => {
-    el.onclick = (e) => { if (e.target.closest('.nav-row-actions')) return; navigate(el.dataset.nav, Number(el.dataset.idx)); };
-  });
-  box.querySelectorAll('[data-edit-type]').forEach(b => b.onclick = async (e) => {
-    e.stopPropagation();
-    const d = e.currentTarget.dataset;
-    await editName(d.editType, Number(d.editUi), Number(d.editFi), Number(d.editCi), Number(d.editSi));
-  });
-  box.querySelectorAll('[data-del-type]').forEach(b => b.onclick = async (e) => {
-    e.stopPropagation();
-    const d = e.currentTarget.dataset;
-    await deleteEntity(d.delType, Number(d.delUi), Number(d.delFi), Number(d.delCi), Number(d.delSi));
-  });
-  box.querySelectorAll('[data-clone]').forEach(b => b.onclick = async (e) => {
-    e.stopPropagation();
-    await cloneItem(e.currentTarget.dataset.clone, e.currentTarget.dataset);
-  });
+  box.querySelectorAll('.nav-row[data-nav]').forEach(el => { el.onclick = (e) => { if (e.target.closest('.nav-row-actions')) return; navigate(el.dataset.nav, Number(el.dataset.idx)); }; });
+  box.querySelectorAll('[data-edit-type]').forEach(b => b.onclick = async (e) => { e.stopPropagation(); const d = e.currentTarget.dataset; await editName(d.editType, Number(d.editUi), Number(d.editFi), Number(d.editCi), Number(d.editSi)); });
+  box.querySelectorAll('[data-del-type]').forEach(b => b.onclick = async (e) => { e.stopPropagation(); const d = e.currentTarget.dataset; await deleteEntity(d.delType, Number(d.delUi), Number(d.delFi), Number(d.delCi), Number(d.delSi)); });
+  box.querySelectorAll('[data-clone]').forEach(b => b.onclick = async (e) => { e.stopPropagation(); await cloneItem(e.currentTarget.dataset.clone, e.currentTarget.dataset); });
   box.querySelectorAll('[data-edit-test]').forEach(b => b.onclick = (e) => { e.stopPropagation(); editTest(e.currentTarget.dataset.editTest); });
   box.querySelectorAll('[data-del-test]').forEach(b => b.onclick = async (e) => {
     e.stopPropagation();
     const tid = e.currentTarget.dataset.delTest;
-    const ok = await uiConfirm('Удаление', 'Удалить тест?', 'Удалить', true);
+    const ok = await uiConfirm('Удаление', 'Удалить тест? Файлы в шардах тоже будут удалены.', 'Удалить', true);
     if (!ok) return;
     showLoading('Удаление...');
     try { await deleteTestById(tid); renderTree(); }
@@ -932,7 +895,7 @@ async function editName(type, ui, fi, ci, si){
       { text:'Отмена', class:'btn-dark', value:false },
       { text:'Сохранить', class:'btn-accent', onClick: async () => {
         const v = $('editNameInput').value.trim();
-        if (!v) { await uiAlert('Ошибка', 'Имя не может быть пустым'); return false; }
+        if (!v){ await uiAlert('Ошибка', 'Имя не может быть пустым'); return false; }
         obj.name = v;
         try { await saveChain(); renderTree(); refreshSelects({ keep: true }); return true; }
         catch(e){ obj.name = prev; await uiAlert('Ошибка', e.message); return false; }
@@ -948,14 +911,24 @@ async function deleteEntity(type, ui, fi, ci, si){
   else if (type === 'course'){ obj = DB.universities[ui]?.faculties?.[fi]?.courses?.[ci]; name = obj?.name; }
   else if (type === 'subject'){ obj = DB.universities[ui]?.faculties?.[fi]?.courses?.[ci]?.subjects?.[si]; name = obj?.name; }
   if (!obj) return;
-  const ok = await uiConfirm('Удаление', `Удалить «${name}» и всё содержимое?`, 'Удалить', true);
+  const ok = await uiConfirm('Удаление', `Удалить «${name}» и всё содержимое? Тесты и файлы в шардах тоже будут удалены.`, 'Удалить', true);
   if (!ok) return;
-  const testIds = [];
-  if (type === 'university') for (const f of obj.faculties||[]) for (const c of f.courses||[]) for (const s of c.subjects||[]) testIds.push(...(s.testIds||[]));
-  if (type === 'faculty') for (const c of obj.courses||[]) for (const s of c.subjects||[]) testIds.push(...(s.testIds||[]));
-  if (type === 'course') for (const s of obj.subjects||[]) testIds.push(...(s.testIds||[]));
-  if (type === 'subject') testIds.push(...(obj.testIds||[]));
-  showLoading('Удаление тестов...');
+
+  const testIds = new Set();
+  if (type === 'university') for (const f of obj.faculties||[]) for (const c of f.courses||[]) for (const s of c.subjects||[]) for (const t of s.testIds||[]) testIds.add(t);
+  if (type === 'faculty') for (const c of obj.courses||[]) for (const s of c.subjects||[]) for (const t of s.testIds||[]) testIds.add(t);
+  if (type === 'course') for (const s of obj.subjects||[]) for (const t of s.testIds||[]) testIds.add(t);
+  if (type === 'subject') for (const t of obj.testIds||[]) testIds.add(t);
+
+  // Fallback: тесты, чей title совпадает с именем subject (на случай пустых testIds)
+  const names = new Set();
+  if (type === 'subject') names.add(obj.name);
+  if (type === 'course') for (const s of obj.subjects||[]) names.add(s.name);
+  if (type === 'faculty') for (const c of obj.courses||[]) for (const s of c.subjects||[]) names.add(s.name);
+  if (type === 'university') for (const f of obj.faculties||[]) for (const c of f.courses||[]) for (const s of c.subjects||[]) names.add(s.name);
+  for (const tid of Object.keys(DB.tests)){ if (names.has(DB.tests[tid].title)) testIds.add(tid); }
+
+  showLoading('Удаление тестов и файлов...');
   try {
     for (const tid of testIds) await deleteTestById(tid);
     if (type === 'university') DB.universities.splice(ui, 1);
@@ -971,22 +944,11 @@ async function deleteEntity(type, ui, fi, ci, si){
 
 async function cloneItem(type, d){
   try {
-    if (type === 'uni'){
-      const src = DB.universities[Number(d.ui)];
-      DB.universities.splice(Number(d.ui)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' })));
-    } else if (type === 'fac'){
-      const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)];
-      DB.universities[Number(d.ui)].faculties.splice(Number(d.fi)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' })));
-    } else if (type === 'course'){
-      const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)];
-      DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses.splice(Number(d.ci)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' })));
-    } else if (type === 'subject'){
-      const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects[Number(d.si)];
-      DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects.splice(Number(d.si)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' })));
-    } else if (type === 'test'){
-      const src = await loadTest(d.tid);
-      await saveTest({ ...src, id: uid('test'), title: src.title + ' (копия)' });
-    }
+    if (type === 'uni'){ const src = DB.universities[Number(d.ui)]; DB.universities.splice(Number(d.ui)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
+    else if (type === 'fac'){ const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)]; DB.universities[Number(d.ui)].faculties.splice(Number(d.fi)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
+    else if (type === 'course'){ const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)]; DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses.splice(Number(d.ci)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
+    else if (type === 'subject'){ const src = DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects[Number(d.si)]; DB.universities[Number(d.ui)].faculties[Number(d.fi)].courses[Number(d.ci)].subjects.splice(Number(d.si)+1, 0, JSON.parse(JSON.stringify({ ...src, name: src.name + ' (копия)' }))); }
+    else if (type === 'test'){ const src = await loadTest(d.tid); await saveTest({ ...src, id: uid('test'), title: src.title + ' (копия)' }); }
     await saveChain();
     renderTree();
     refreshSelects({ keep: true });
@@ -1001,30 +963,19 @@ async function editTest(tid){
   try { test = await loadTest(tid); }
   catch(e){ hideLoading(); return uiAlert('Ошибка', e.message); }
   hideLoading();
-
   const raw = (test.raw && test.raw.length) ? test.raw.join('\n') : buildRawFromQuestions(test.questions || []);
-
   await openModal({
     title: 'Редактировать зачёт',
-    bodyHTML: `
-      <label>Название</label>
-      <input type="text" class="setting-input" id="etTitle" value="${esc(test.title)}">
-      <label>Вопросы (RAW)</label>
-      <textarea id="etRaw" style="min-height:250px;">${esc(raw)}</textarea>
-    `,
+    bodyHTML: `<label>Название</label><input type="text" class="setting-input" id="etTitle" value="${esc(test.title)}"><label>Вопросы (RAW)</label><textarea id="etRaw" style="min-height:250px;">${esc(raw)}</textarea>`,
     buttons: [
       { text:'Отмена', class:'btn-dark', value:false },
       { text:'Сохранить', class:'btn-accent', onClick: async () => {
         const t = $('etTitle').value.trim();
         const r = $('etRaw').value;
-        if (!t || !r.trim()) { await uiAlert('Ошибка', 'Заполните все поля'); return false; }
+        if (!t || !r.trim()){ await uiAlert('Ошибка', 'Заполните все поля'); return false; }
         showLoading('Сохранение...');
-        try {
-          await saveTest({ id: tid, title: t, raw: r.split('\n') });
-          await saveChain();
-          renderTree();
-          return true;
-        } catch(e){ await uiAlert('Ошибка', e.message); return false; }
+        try { await saveTest({ id: tid, title: t, raw: r.split('\n') }); await saveChain(); renderTree(); return true; }
+        catch(e){ await uiAlert('Ошибка', e.message); return false; }
         finally { hideLoading(); }
       }}
     ]
@@ -1036,20 +987,12 @@ async function downloadTest(tid, format){
   try {
     const test = await loadTest(tid);
     let content, mime, ext;
-    if (format === 'json'){
-      content = JSON.stringify(test, null, 2);
-      mime = 'application/json'; ext = 'json';
-    } else {
-      const qs = test.questions || parseRawToQuestions(test.raw || []);
-      content = buildRawFromQuestions(qs);
-      mime = 'text/plain;charset=utf-8'; ext = 'txt';
-    }
+    if (format === 'json'){ content = JSON.stringify(test, null, 2); mime = 'application/json'; ext = 'json'; }
+    else { const qs = test.questions || parseRawToQuestions(test.raw || []); content = buildRawFromQuestions(qs); mime = 'text/plain;charset=utf-8'; ext = 'txt'; }
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = (test.title || tid) + '.' + ext;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const a = document.createElement('a'); a.href = url; a.download = (test.title || tid) + '.' + ext;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
   } catch(e){ await uiAlert('Ошибка', e.message); }
   finally { hideLoading(); }
 }
@@ -1078,11 +1021,7 @@ function openModal({ title, bodyHTML, buttons }){
   });
 }
 function uiConfirm(title, text, okText='Да', danger=false){
-  return openModal({
-    title,
-    bodyHTML: `<div style="font-size:14px;color:var(--muted);line-height:1.4;white-space:pre-line;">${esc(text)}</div>`,
-    buttons: [{ text:'Отмена', class:'btn-dark', value:false }, { text:okText, class: danger?'btn-danger':'btn-accent', value:true }]
-  });
+  return openModal({ title, bodyHTML: `<div style="font-size:14px;color:var(--muted);line-height:1.4;white-space:pre-line;">${esc(text)}</div>`, buttons: [{ text:'Отмена', class:'btn-dark', value:false }, { text:okText, class: danger?'btn-danger':'btn-accent', value:true }] });
 }
 function uiAlert(title, text){
   return openModal({ title, bodyHTML: `<div style="font-size:14px;color:var(--muted);line-height:1.4;white-space:pre-line;">${esc(text)}</div>`, buttons: [{ text:'OK', class:'btn-accent', value:true }] });
@@ -1099,25 +1038,20 @@ async function connect(){
   try {
     loadManifestFromStorage();
     if (!MANIFEST) MANIFEST = { dataRepos: [], groups: {}, activeGroup: {}, activeDataRepo: null };
-
     const first = await ghGetFile(cfg.siteRepo, 'XDataBase.json');
     if (!first.content){
       await ghPutFile(cfg.siteRepo, 'XDataBase.json', JSON.stringify({ siteTitle:'Тесты', universities:[], repos:[], tests:{}, chainRepo:null, next:null }, null, 2), null, 'init XDataBase.json');
     }
     await loadChain();
-
-    $('connStatus').textContent = 'Онлайн';
-    $('connStatus').className = 'status online';
+    $('connStatus').textContent = 'Онлайн'; $('connStatus').className = 'status online';
     $('settingsCard').classList.add('hidden');
     $('headerLogoutBtn').classList.remove('hidden');
     ['titleCard','addCard','listCard'].forEach(id => $(id).classList.remove('hidden'));
     $('siteTitleInput').value = DB.siteTitle || 'Тесты';
     try { const p = JSON.parse(localStorage.getItem(PATH_KEY)); if (p) currentPath = p; } catch(e){}
-    renderTree();
-    refreshSelects({ keep: false });
+    renderTree(); refreshSelects({ keep: false });
   } catch(e){
-    $('connStatus').textContent = 'Ошибка';
-    $('connStatus').className = 'status offline';
+    $('connStatus').textContent = 'Ошибка'; $('connStatus').className = 'status offline';
     showMsg(msg, e.message, false);
   } finally { hideLoading(); }
 }
@@ -1126,16 +1060,12 @@ async function doLogout(){
   const ok = await uiConfirm('Выход', 'Стереть токен?', 'Стереть', true);
   if (!ok) return;
   cfg = { token:'', siteRepo:'' };
-  localStorage.removeItem(STORAGE_KEY);
-  localStorage.removeItem(MANIFEST_KEY);
-  localStorage.removeItem(PATH_KEY);
+  localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(MANIFEST_KEY); localStorage.removeItem(PATH_KEY);
   $('tokenInput').value = ''; $('repoInput').value = '';
   $('connStatus').textContent = 'Не подключено'; $('connStatus').className = 'status offline';
-  $('settingsCard').classList.remove('hidden');
-  $('headerLogoutBtn').classList.add('hidden');
+  $('settingsCard').classList.remove('hidden'); $('headerLogoutBtn').classList.add('hidden');
   ['titleCard','addCard','listCard'].forEach(id => $(id).classList.add('hidden'));
-  DB = null; MANIFEST = null; CHAIN = [];
-  $('treeBox').innerHTML = '';
+  DB = null; MANIFEST = null; CHAIN = []; $('treeBox').innerHTML = '';
 }
 
 /* ============================================================
@@ -1143,16 +1073,9 @@ async function doLogout(){
    ============================================================ */
 (function init(){
   selUniversity = $('selUniversity'); selFaculty = $('selFaculty'); selCourse = $('selCourse'); selSubject = $('selSubject');
-
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw){ const s = JSON.parse(raw); cfg.token = s.token || ''; cfg.siteRepo = s.siteRepo || s.repo || ''; }
-  } catch(e){}
-  $('tokenInput').value = cfg.token;
-  $('repoInput').value = cfg.siteRepo;
-
+  try { const raw = localStorage.getItem(STORAGE_KEY); if (raw){ const s = JSON.parse(raw); cfg.token = s.token || ''; cfg.siteRepo = s.siteRepo || s.repo || ''; } } catch(e){}
+  $('tokenInput').value = cfg.token; $('repoInput').value = cfg.siteRepo;
   function resetSel(id, ph){ const s = $(id); s.innerHTML = `<option value="">${ph}</option>`; s.disabled = true; }
-
   selUniversity.onchange = () => {
     resetSel('selFaculty','Факультет'); resetSel('selCourse','Курс'); resetSel('selSubject','Предмет');
     $('addFacultyBtn').disabled = true; $('addCourseBtn').disabled = true; $('addSubjectBtn').disabled = true;
@@ -1170,63 +1093,46 @@ async function doLogout(){
     const c = getC();
     if (c){ $('addSubjectBtn').disabled = false; if (c.subjects?.length){ fillSelect(selSubject, c.subjects, 'Предмет'); selSubject.disabled = false; } }
   };
-
-  $('saveSettingsBtn').onclick = () => {
-    cfg.token = $('tokenInput').value.trim();
-    cfg.siteRepo = $('repoInput').value.trim();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-    connect();
-  };
+  $('saveSettingsBtn').onclick = () => { cfg.token = $('tokenInput').value.trim(); cfg.siteRepo = $('repoInput').value.trim(); localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); connect(); };
   $('logoutBtn').onclick = doLogout;
   $('headerLogoutBtn').onclick = doLogout;
-
   $('saveTitleBtn').onclick = async () => {
     const t = $('siteTitleInput').value.trim();
     if (!t) return showMsg($('titleMsg'), 'Введи название', false);
     DB.siteTitle = t;
-    try { await saveChain(); showMsg($('titleMsg'), 'Сохранено', true); }
-    catch(e){ showMsg($('titleMsg'), e.message, false); }
+    try { await saveChain(); showMsg($('titleMsg'), 'Сохранено', true); } catch(e){ showMsg($('titleMsg'), e.message, false); }
   };
-
   $('addUniversityBtn').onclick = async () => {
     const n = $('newUniversityName').value.trim();
     if (!n) return uiAlert('Ошибка', 'Введите название');
     if (DB.universities.some(u => u.name.toLowerCase() === n.toLowerCase())) return uiAlert('Ошибка', 'Уже есть');
     DB.universities.push({ name:n, faculties:[] });
-    try { await saveChain(); $('newUniversityName').value = ''; renderTree(); refreshSelects({keep:false}); }
-    catch(e){ await uiAlert('Ошибка', e.message); }
+    try { await saveChain(); $('newUniversityName').value = ''; renderTree(); refreshSelects({keep:false}); } catch(e){ await uiAlert('Ошибка', e.message); }
   };
   $('addFacultyBtn').onclick = async () => {
-    const n = $('newFacultyName').value.trim();
-    const u = getU();
+    const n = $('newFacultyName').value.trim(); const u = getU();
     if (!n || !u) return uiAlert('Ошибка', 'Введите название и выберите ВУЗ');
     u.faculties = u.faculties || [];
     if (u.faculties.some(f => f.name.toLowerCase() === n.toLowerCase())) return uiAlert('Ошибка', 'Уже есть');
     u.faculties.push({ name:n, courses:[] });
-    try { await saveChain(); $('newFacultyName').value = ''; renderTree(); refreshSelects({ui: Number(selUniversity.value), keep:true}); }
-    catch(e){ await uiAlert('Ошибка', e.message); }
+    try { await saveChain(); $('newFacultyName').value = ''; renderTree(); refreshSelects({ui: Number(selUniversity.value), keep:true}); } catch(e){ await uiAlert('Ошибка', e.message); }
   };
   $('addCourseBtn').onclick = async () => {
-    const n = $('newCourseName').value.trim();
-    const f = getF();
+    const n = $('newCourseName').value.trim(); const f = getF();
     if (!n || !f) return uiAlert('Ошибка', 'Выберите ВУЗ и Факультет');
     f.courses = f.courses || [];
     if (f.courses.some(c => c.name.toLowerCase() === n.toLowerCase())) return uiAlert('Ошибка', 'Уже есть');
     f.courses.push({ name:n, subjects:[] });
-    try { await saveChain(); $('newCourseName').value = ''; renderTree(); refreshSelects({ui:Number(selUniversity.value), fi:Number(selFaculty.value), keep:true}); }
-    catch(e){ await uiAlert('Ошибка', e.message); }
+    try { await saveChain(); $('newCourseName').value = ''; renderTree(); refreshSelects({ui:Number(selUniversity.value), fi:Number(selFaculty.value), keep:true}); } catch(e){ await uiAlert('Ошибка', e.message); }
   };
   $('addSubjectBtn').onclick = async () => {
-    const n = $('newSubjectName').value.trim();
-    const c = getC();
+    const n = $('newSubjectName').value.trim(); const c = getC();
     if (!n || !c) return uiAlert('Ошибка', 'Выберите ВУЗ, Факультет и Курс');
     c.subjects = c.subjects || [];
     if (c.subjects.some(s => s.name.toLowerCase() === n.toLowerCase())) return uiAlert('Ошибка', 'Уже есть');
     c.subjects.push({ name:n, testIds:[] });
-    try { await saveChain(); $('newSubjectName').value = ''; renderTree(); refreshSelects({ui:Number(selUniversity.value), fi:Number(selFaculty.value), ci:Number(selCourse.value), keep:true}); }
-    catch(e){ await uiAlert('Ошибка', e.message); }
+    try { await saveChain(); $('newSubjectName').value = ''; renderTree(); refreshSelects({ui:Number(selUniversity.value), fi:Number(selFaculty.value), ci:Number(selCourse.value), keep:true}); } catch(e){ await uiAlert('Ошибка', e.message); }
   };
-
   $('addTestBtn').onclick = async () => {
     const title = $('newTestTitle').value.trim();
     const raw = $('newTestRaw').value;
@@ -1237,8 +1143,7 @@ async function doLogout(){
     const id = uid('test');
     showLoading('Сохранение...');
     try {
-      s.testIds = s.testIds || [];
-      s.testIds.push(id);
+      s.testIds = s.testIds || []; s.testIds.push(id);
       await saveTest({ id, title, raw: raw.split('\n'), questions });
       await saveChain();
       renderTree();
@@ -1247,7 +1152,6 @@ async function doLogout(){
     } catch(e){ showMsg($('addMsg'), e.message, false); }
     finally { hideLoading(); }
   };
-
   $('previewBtn').onclick = () => {
     const raw = $('newTestRaw').value;
     const qs = parseRawToQuestions(raw);
@@ -1255,48 +1159,37 @@ async function doLogout(){
     const html = qs.map((q,i) => `<div style="margin-bottom:14px;"><b>${i+1}.</b> ${esc(q.q)}<br>${q.opts.map((o,j)=>`<span style="color:${q.correctSet.includes(j)?'var(--good)':'var(--muted)'}">${q.correctSet.includes(j)?'+':'−'} ${esc(o)}</span>`).join('<br>')}</div>`).join('');
     openModal({ title:'Предпросмотр', bodyHTML: html, buttons:[{text:'OK',class:'btn-accent',value:true}] });
   };
-
   $('importFileBtn').onclick = () => $('importFileInput').click();
   $('importFileInput').onchange = () => {
-    const f = $('importFileInput').files?.[0];
-    if (!f) return;
+    const f = $('importFileInput').files?.[0]; if (!f) return;
     const fr = new FileReader();
     fr.onload = () => { $('newTestRaw').value = fr.result; $('importFileInput').value=''; };
     fr.readAsText(f);
   };
-
   $('statsBtn').onclick = () => {
     const qs = parseRawToQuestions($('newTestRaw').value);
     if (!qs.length) return uiAlert('Статистика', 'Нет вопросов');
     const noPlus = qs.filter(q => q.correctSet.length === 0).length;
     openModal({ title:'Статистика', bodyHTML:`<div>Вопросов: <b>${qs.length}</b><br>Без (+): <b>${noPlus}</b></div>`, buttons:[{text:'OK',class:'btn-accent',value:true}] });
   };
-
   $('reloadBtn').onclick = async () => {
     showLoading('Загрузка...');
-    try { await loadChain(); renderTree(); refreshSelects({keep:false}); }
-    catch(e){ await uiAlert('Ошибка', e.message); }
-    finally { hideLoading(); }
+    try { await loadChain(); renderTree(); refreshSelects({keep:false}); } catch(e){ await uiAlert('Ошибка', e.message); } finally { hideLoading(); }
   };
-
   $('downloadJsonBtn').onclick = async () => {
     const full = { siteTitle: DB.siteTitle, universities: DB.universities, tests: {} };
     showLoading('Сборка...');
     try {
-      for (const tid of Object.keys(DB.tests)){
-        full.tests[tid] = await loadTest(tid);
-      }
+      for (const tid of Object.keys(DB.tests)) full.tests[tid] = await loadTest(tid);
       const blob = new Blob([JSON.stringify(full, null, 2)], { type:'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = 'backup_' + Date.now() + '.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
-    } catch(e){ await uiAlert('Ошибка', e.message); }
-    finally { hideLoading(); }
+    } catch(e){ await uiAlert('Ошибка', e.message); } finally { hideLoading(); }
   };
-
+  $('cleanBtn').onclick = async () => { try { await cleanOrphans(); } catch(e){ await uiAlert('Ошибка очистки', e.message); } };
   $('uiModal').addEventListener('click', e => { if (e.target.id === 'uiModal') $('uiModal').classList.remove('show'); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('uiModal').classList.contains('show')) $('uiModal').classList.remove('show'); });
-
   if (cfg.token && cfg.siteRepo) connect();
 })();
 </script>
